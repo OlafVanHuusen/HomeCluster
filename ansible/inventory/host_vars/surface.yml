@@ -1,0 +1,7 @@
+# Surface Go 2, Ubuntu Desktop 24.04, NetworkManager, production websites.
+# Not in the "base" group yet (see hosts.yml). Differences from the laptops,
+# for when it joins: Wi-Fi powersave ON (NM default), SSH password login ON,
+# no lid config, timesyncd. Step 2 turns these into real variables.
+static_ip: 192.168.178.212
+# Real current value; pipeline timers may depend on local time.
+timezone: Europe/Berlin

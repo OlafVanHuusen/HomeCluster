@@ -1,0 +1,7 @@
+# ansible-lint config (picked up when run from ansible/).
+# Don't lint downloaded Galaxy content: thousands of files, slow on /mnt/c.
+exclude_paths:
+  - collections/
+  - .ansible/
+# Don't check PyPI for updates or reinstall requirements.yml on every run.
+offline: true

@@ -1,0 +1,23 @@
+# Step 1: read-only sanity check (changes nothing).
+# Shows that inventory, variables and facts line up.
+# Step 2 adds the base role to this file.
+- name: Inventory sanity check
+  hosts: cluster
+  gather_facts: true
+  tasks:
+    - name: Show what Ansible knows about each node
+      ansible.builtin.debug:
+        msg:
+          - "Hostname: {{ ansible_facts['hostname'] }} (inventory: {{ inventory_hostname }})"
+          - "OS: {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}, Python {{ ansible_facts['python_version'] }}"
+          - "Vendor/model: {{ ansible_facts['system_vendor'] }} {{ ansible_facts['product_name'] }}"
+          - "Wi-Fi iface: {{ ansible_facts['interfaces'] | select('match', '^wl') | first | default('none') }}"
+          - "IP: {{ ansible_facts['default_ipv4']['address'] | default('none') }}"
+          - "Timezone (abbreviation, e.g. UTC/CET): {{ ansible_facts['date_time']['tz'] }}, expected zone {{ timezone }}"
+          - "In base group: {{ 'base' in group_names }}"
+
+    - name: Fail if the machine at this IP isn't the expected host
+      ansible.builtin.assert:
+        that: ansible_facts['hostname'] == inventory_hostname
+        fail_msg: "{{ static_ip }} answered as {{ ansible_facts['hostname'] }}, expected {{ inventory_hostname }}: check host_vars"
+        quiet: true

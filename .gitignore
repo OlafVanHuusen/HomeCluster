@@ -1,0 +1,12 @@
+# Ansible
+*.retry
+ansible/collections/
+.ansible/
+.vault-pass*
+vault-pass*
+
+# Editors / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store

@@ -1,0 +1,29 @@
+# --- Connection (self-contained, no ~/.ssh/config needed) ---
+# A fresh node still on DHCP: bootstrap with -e ansible_host=<dhcp-ip>.
+ansible_host: "{{ static_ip }}"
+ansible_user: "{{ admin_user }}"
+ansible_ssh_private_key_file: ~/.ssh/id_ed25519
+# HostKeyAlias = inventory name, so host keys stay valid if an IP changes
+# (known_hosts entries are stored under neonode1/neonode2/surface).
+ansible_ssh_common_args: "-o HostKeyAlias={{ inventory_hostname }} -o IdentitiesOnly=yes"
+
+# --- Admin ---
+admin_user: neo
+
+# --- LAN (FRITZ!Box) ---
+lan_gateway: 192.168.178.1
+lan_dns:
+  - 192.168.178.1
+lan_prefix: 24
+
+# --- Wi-Fi ---
+# Both SSIDs share one password; the extender SSID is listed first.
+wifi_ssids:
+  - "HomeWiFi_EXT"
+  - "HomeWiFi"
+# Defined in vault.yml (encrypted). Only evaluated when a task uses it (step 3).
+wifi_psk: "{{ vault_wifi_psk }}"
+
+# --- Time ---
+# Default for managed nodes; the Surface overrides it in host_vars.
+timezone: Etc/UTC
