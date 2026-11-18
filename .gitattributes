@@ -1,0 +1,2 @@
+# Ansible files are used on Linux: always LF, also in the Windows working copy.
+* text=auto eol=lf
