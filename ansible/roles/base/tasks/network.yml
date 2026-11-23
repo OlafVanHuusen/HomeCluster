@@ -1,0 +1,26 @@
+# Netplan Wi-Fi config with a static IP. A change notifies the
+# "netplan changed" handlers: they apply it with an automatic rollback.
+# Limitation: this can't move a node to a NEW IP, because Ansible connects
+# to static_ip (= the new IP). IP changes stay a manual job (plan section 9).
+- name: Netplan Wi-Fi config
+  ansible.builtin.template:
+    src: 02-wifi.yaml.j2
+    dest: /etc/netplan/02-wifi.yaml
+    owner: root
+    group: root
+    mode: "0600"
+    # Keeps the old file as 02-wifi.yaml.<pid>.<date>~ next to it;
+    # netplan only reads *.yaml, so it ignores these. Used for the rollback.
+    backup: true
+    # Check the new file with netplan in a throw-away root dir BEFORE it
+    # replaces the real one (same idea as visudo for sudoers).
+    validate: >-
+      /bin/sh -c 'd=$(mktemp -d)
+      && mkdir -p "$d/etc/netplan"
+      && install -m 600 "$1" "$d/etc/netplan/02-wifi.yaml"
+      && netplan generate --root-dir "$d"; rc=$?; rm -rf "$d"; exit $rc' _ %s
+  # The file holds the Wi-Fi password: never print it with --diff.
+  diff: false
+  when: base_netplan_manage
+  register: base_netplan_file
+  notify: netplan changed

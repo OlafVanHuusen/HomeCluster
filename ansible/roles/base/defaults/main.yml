@@ -14,3 +14,9 @@ base_wifi_powersave_off: true
 base_time_service: chrony
 base_battery_name: BAT1
 base_battery_charge_types: ""
+# Network: render /etc/netplan/02-wifi.yaml (Wi-Fi, static IP, both SSIDs).
+# false = leave the network config alone (Surface: NetworkManager).
+base_netplan_manage: true
+# If the node isn't reachable again after a change, the old file is
+# restored after this many seconds.
+base_netplan_rollback_seconds: 180

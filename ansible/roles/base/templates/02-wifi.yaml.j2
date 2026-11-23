@@ -1,0 +1,23 @@
+# Managed by Ansible (base role). Manual edits get overwritten.
+network:
+  version: 2
+  wifis:
+    {{ wifi_iface }}:
+      dhcp4: false
+      addresses:
+      - {{ static_ip }}/{{ lan_prefix }}
+      routes:
+      - to: default
+        via: {{ lan_gateway }}
+      nameservers:
+        addresses:
+{% for dns in lan_dns %}
+        - {{ dns }}
+{% endfor %}
+      optional: true
+      access-points:
+{# Single-quoted YAML strings: only ' needs escaping (as ''). #}
+{% for ssid in wifi_ssids %}
+        '{{ ssid | replace("'", "''") }}':
+          password: '{{ wifi_psk | replace("'", "''") }}'
+{% endfor %}

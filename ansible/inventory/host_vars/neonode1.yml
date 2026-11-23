@@ -1,2 +1,4 @@
-# HP 255 G6, Ubuntu Server 26.04, Wi-Fi wlp3s0 (detected from facts)
+# HP 255 G6, Ubuntu Server 26.04
 static_ip: 192.168.178.210
+# Set explicitly (not from facts) so a USB Wi-Fi dongle can't change it.
+wifi_iface: wlp3s0
