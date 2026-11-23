@@ -1,0 +1,9 @@
+- name: Ignore the lid switch
+  ansible.builtin.copy:
+    src: 10-lid-ignore.conf
+    dest: /etc/systemd/logind.conf.d/10-lid-ignore.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: base_lid_ignore
+  notify: Restart logind

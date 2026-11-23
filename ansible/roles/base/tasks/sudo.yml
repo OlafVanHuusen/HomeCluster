@@ -1,0 +1,10 @@
+# visudo checks the new file BEFORE it replaces the real one:
+# a syntax error in sudoers would otherwise lock us out of sudo.
+- name: Passwordless sudo for the admin user
+  ansible.builtin.template:
+    src: sudoers.j2
+    dest: "/etc/sudoers.d/{{ admin_user }}"
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s

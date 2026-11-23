@@ -1,0 +1,24 @@
+# Handlers run once at the end of the play, and only if a task notified them.
+
+- name: Reload ssh
+  ansible.builtin.systemd_service:
+    name: ssh
+    state: reloaded
+
+- name: Restart logind
+  ansible.builtin.systemd_service:
+    name: systemd-logind
+    state: restarted
+
+- name: Turn Wi-Fi powersave off now
+  ansible.builtin.shell: |
+    set -e
+    for dev in /sys/class/net/wl*; do
+      [ -e "$dev" ] || continue
+      /usr/sbin/iw dev "${dev##*/}" set power_save off
+    done
+  changed_when: true
+
+- name: Apply battery charge limit
+  ansible.builtin.command: systemd-tmpfiles --create /etc/tmpfiles.d/battery-charge-limit.conf
+  changed_when: true

@@ -1,6 +1,5 @@
-# Step 1: read-only sanity check (changes nothing).
+# Play 1: read-only sanity check (changes nothing).
 # Shows that inventory, variables and facts line up.
-# Step 2 adds the base role to this file.
 - name: Inventory sanity check
   hosts: cluster
   gather_facts: true
@@ -21,3 +20,10 @@
         that: ansible_facts['hostname'] == inventory_hostname
         fail_msg: "{{ static_ip }} answered as {{ ansible_facts['hostname'] }}, expected {{ inventory_hostname }}: check host_vars"
         quiet: true
+
+# Play 2: base OS setup (phase 3, step 2). Only hosts in the "base" group.
+- name: Base OS setup
+  hosts: base
+  become: true
+  roles:
+    - base

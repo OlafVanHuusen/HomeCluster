@@ -1,0 +1,31 @@
+- name: Set timezone
+  community.general.timezone:
+    name: "{{ timezone }}"
+
+# chrony only: after a Wi-Fi reconnect, chronyc onoffline runs before the
+# IPv6 route exists and the sources stay offline. A timer re-runs it.
+- name: Chrony onoffline workaround
+  when: base_time_service == 'chrony'
+  block:
+    - name: Install chrony-onoffline service and timer
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - chrony-onoffline.service
+        - chrony-onoffline.timer
+      register: base_chrony_units
+
+    - name: Enable chrony and the onoffline timer
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+        # Only re-read unit files when we just changed them.
+        daemon_reload: "{{ base_chrony_units is changed }}"
+      loop:
+        - chrony.service
+        - chrony-onoffline.timer

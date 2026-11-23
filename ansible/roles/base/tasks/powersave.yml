@@ -1,0 +1,10 @@
+# The udev rule covers future boots / reconnects; the handler applies it now.
+- name: Udev rule to turn Wi-Fi powersave off
+  ansible.builtin.copy:
+    src: 70-wifi-powersave-off.rules
+    dest: /etc/udev/rules.d/70-wifi-powersave-off.rules
+    owner: root
+    group: root
+    mode: "0644"
+  when: base_wifi_powersave_off
+  notify: Turn Wi-Fi powersave off now

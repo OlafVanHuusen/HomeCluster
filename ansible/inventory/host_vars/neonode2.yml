@@ -1,2 +1,4 @@
 # Lenovo B50-70, Ubuntu Server 26.04, Wi-Fi wlp9s0 (detected from facts)
 static_ip: 192.168.178.211
+# ideapad_laptop: Long_Life caps the charge at ~60 % (battery health ~77 %).
+base_battery_charge_types: Long_Life

@@ -1,0 +1,11 @@
+# sysfs values reset on every boot; tmpfiles.d writes the value again at boot.
+# The handler applies it right away.
+- name: Persist battery charge limit
+  ansible.builtin.template:
+    src: battery-charge-limit.conf.j2
+    dest: /etc/tmpfiles.d/battery-charge-limit.conf
+    owner: root
+    group: root
+    mode: "0644"
+  when: base_battery_charge_types | length > 0
+  notify: Apply battery charge limit

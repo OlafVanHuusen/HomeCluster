@@ -1,0 +1,16 @@
+# Defaults for the base role = the headless laptop setup.
+# Hosts that differ (e.g. the Surface) override these in host_vars.
+
+# Extra packages the tasks rely on (iw for powersave, chrony for time).
+base_packages:
+  - iw
+  - chrony
+# SSH: key-only login. true = keep password login (Surface today).
+base_ssh_password_auth: false
+base_lid_ignore: true
+base_wifi_powersave_off: true
+# Time sync daemon: chrony (Ubuntu Server 26.04 default) or timesyncd.
+# Only chrony gets the onoffline timer workaround.
+base_time_service: chrony
+base_battery_name: BAT1
+base_battery_charge_types: ""

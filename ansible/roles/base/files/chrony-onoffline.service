@@ -1,0 +1,6 @@
+[Unit]
+Description=Re-check chrony source reachability (recovers after Wi-Fi reconnects)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/chronyc onoffline

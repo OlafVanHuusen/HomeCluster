@@ -1,7 +1,11 @@
 # Surface Go 2, Ubuntu Desktop 24.04, NetworkManager, production websites.
-# Not in the "base" group yet (see hosts.yml). Differences from the laptops,
-# for when it joins: Wi-Fi powersave ON (NM default), SSH password login ON,
-# no lid config, timesyncd. Step 2 turns these into real variables.
+# Not in the "base" group yet (see hosts.yml); its future is decided in phase 4.
+# The values below describe how it differs today, so the base role would keep
+# them as they are if the Surface joins "base".
 static_ip: 192.168.178.212
 # Real current value; pipeline timers may depend on local time.
 timezone: Europe/Berlin
+base_ssh_password_auth: true      # password login still on
+base_lid_ignore: false            # no lid config
+base_wifi_powersave_off: false    # NetworkManager default (powersave on)
+base_time_service: timesyncd      # not chrony -> no onoffline timer

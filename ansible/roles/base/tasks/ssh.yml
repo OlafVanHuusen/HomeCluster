@@ -1,0 +1,11 @@
+# Drop-in under sshd_config.d: the first value sshd reads wins, and
+# 10-* sorts before cloud-init's 50-cloud-init.conf.
+- name: SSH login policy
+  ansible.builtin.template:
+    src: 10-no-password.conf.j2
+    dest: /etc/ssh/sshd_config.d/10-no-password.conf
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Reload ssh

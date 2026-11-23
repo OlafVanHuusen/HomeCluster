@@ -1,0 +1,28 @@
+# One file per topic; each can be read (and run via its tag) on its own.
+- name: Packages
+  ansible.builtin.import_tasks: packages.yml
+  tags: [packages]
+
+- name: Sudo
+  ansible.builtin.import_tasks: sudo.yml
+  tags: [sudo]
+
+- name: SSH
+  ansible.builtin.import_tasks: ssh.yml
+  tags: [ssh]
+
+- name: Lid
+  ansible.builtin.import_tasks: lid.yml
+  tags: [lid]
+
+- name: Wi-Fi powersave
+  ansible.builtin.import_tasks: powersave.yml
+  tags: [powersave]
+
+- name: Time
+  ansible.builtin.import_tasks: time.yml
+  tags: [time]
+
+- name: Battery
+  ansible.builtin.import_tasks: battery.yml
+  tags: [battery]
