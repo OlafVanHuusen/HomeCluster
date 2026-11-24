@@ -1,3 +1,15 @@
 collections:
   - name: community.general
     version: "14.0.1"
+  # Needed by k3s.orchestration (sysctl, ipwrap filter).
+  - name: ansible.posix
+    version: "2.2.2"
+  - name: ansible.utils
+    version: "6.1.1"
+  # k3s-io/k3s-ansible, installed as collection k3s.orchestration.
+  # Pinned to a reviewed commit (main, 2026-11-17, after tag 1.2.2):
+  # includes rolling server restarts (k3s_server_serial) + etcd voter wait.
+  # To upgrade: read the diff, then bump this SHA.
+  - name: https://github.com/k3s-io/k3s-ansible.git
+    type: git
+    version: f6b040a12d75bc4f0e18ae0de72435b2ef7cede7

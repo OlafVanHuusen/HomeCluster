@@ -1,0 +1,25 @@
+# k3s HA cluster (embedded etcd) via the k3s.orchestration collection.
+# Our own version of the collection's playbooks/site.yml: our group names,
+# no airgap/raspberrypi roles.
+#
+# NOT idempotent like site.yml: every run restarts k3s on every server.
+# serial: 1 restarts them one at a time and waits until each is an etcd
+# voter again, so etcd never loses quorum.
+#
+#   First server only:  ansible-playbook k3s.yml --limit neonode1
+#   All servers:        ansible-playbook k3s.yml
+
+- name: K3s prerequisites (forwarding sysctls, firewall if active)
+  hosts: k3s_server
+  become: true
+  roles:
+    - role: k3s.orchestration.prereq
+
+- name: K3s servers, one at a time
+  hosts: k3s_server
+  become: true
+  # Facts were gathered by the play above.
+  gather_facts: false
+  serial: 1
+  roles:
+    - role: k3s.orchestration.k3s_server

@@ -4,6 +4,10 @@ network:
   wifis:
     {{ wifi_iface }}:
       dhcp4: false
+      # IPv6 (SLAAC) comes from router advertisements. networkd stops
+      # accepting them once IPv6 forwarding is on (k3s enables it), unless
+      # this is set explicitly.
+      accept-ra: true
       addresses:
       - {{ static_ip }}/{{ lan_prefix }}
       routes:
