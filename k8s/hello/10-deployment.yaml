@@ -1,0 +1,42 @@
+# A Deployment says "keep N copies of this pod running". It creates a
+# ReplicaSet, which creates the pods; if a pod or node dies, a new pod is made.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: whoami
+  namespace: hello
+  labels:
+    app: whoami
+spec:
+  replicas: 3
+  # Which pods belong to this Deployment: those carrying this label.
+  selector:
+    matchLabels:
+      app: whoami
+  # The pod blueprint. Every pod made from it gets the labels below.
+  template:
+    metadata:
+      labels:
+        app: whoami
+    spec:
+      containers:
+        - name: whoami
+          # Tiny web server that answers with its own hostname (= pod name)
+          # and IP, so you can see which pod served a request.
+          image: traefik/whoami:v1.11.0
+          ports:
+            - name: http
+              containerPort: 80
+          # requests = what the scheduler reserves on a node;
+          # limits = the hard cap (over the memory limit -> container is killed).
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 32Mi
+          # Only send traffic to the pod once it answers HTTP.
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http

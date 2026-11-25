@@ -1,0 +1,21 @@
+# A Service gives the pods one stable virtual IP + DNS name and spreads
+# requests across them. Pods come and go (new IPs each time); the Service
+# keeps tracking every *ready* pod that matches its selector.
+apiVersion: v1
+kind: Service
+metadata:
+  name: whoami
+  namespace: hello
+spec:
+  # ClusterIP (default) = reachable only from inside the cluster.
+  # NodePort = ClusterIP + the same port opened on EVERY node's own IP,
+  # so the LAN can reach it at http://<any node>:<nodePort>.
+  type: NodePort
+  # Same label the Deployment puts on its pods.
+  selector:
+    app: whoami
+  ports:
+    - name: http
+      port: 80          # port on the Service's IP
+      targetPort: http  # named port in the pod (containerPort 80)
+      nodePort: 30080   # fixed (range 30000-32767); omit it to get a random one
