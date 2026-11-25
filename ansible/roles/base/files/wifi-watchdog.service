@@ -1,0 +1,9 @@
+[Unit]
+Description=Wi-Fi watchdog (reload the driver if the gateway stays unreachable)
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/wifi-watchdog
+# Worst case: 30 s for the iface + 60 s association + k3s restart.
+TimeoutStartSec=5min

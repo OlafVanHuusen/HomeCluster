@@ -23,3 +23,24 @@
   serial: 1
   roles:
     - role: k3s.orchestration.k3s_server
+
+# Tweaks to the add-ons k3s ships. Runs once, on any healthy server.
+#   Only this play:  ansible-playbook k3s.yml --tags addons
+- name: K3s add-on tweaks
+  hosts: k3s_server
+  become: true
+  gather_facts: false
+  tags: [addons]
+  tasks:
+    # k3s ships CoreDNS with 1 replica = cluster DNS down while that pod
+    # moves (seen on a drain, 2026-11-25). Its manifest has no replicas
+    # field, so k3s doesn't reset this on restart. The manifest's
+    # topologySpreadConstraints put the 2 pods on different nodes.
+    - name: Run 2 CoreDNS replicas
+      ansible.builtin.command: >-
+        k3s kubectl -n kube-system patch deployment coredns
+        --type merge -p '{"spec":{"replicas":2}}'
+      register: k3s_coredns_patch
+      changed_when: "'(no change)' not in k3s_coredns_patch.stdout"
+      # noqa: run-once[task] (we use the default linear strategy)
+      run_once: true

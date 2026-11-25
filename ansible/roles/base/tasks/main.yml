@@ -27,6 +27,10 @@
   ansible.builtin.import_tasks: battery.yml
   tags: [battery]
 
+- name: Wi-Fi watchdog
+  ansible.builtin.import_tasks: watchdog.yml
+  tags: [watchdog]
+
 # Last on purpose: its handlers reconnect over the (new) network.
 - name: Network
   ansible.builtin.import_tasks: network.yml

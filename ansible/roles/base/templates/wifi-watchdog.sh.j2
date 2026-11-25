@@ -1,0 +1,80 @@
+#!/bin/sh
+# {{ ansible_managed }}
+#
+# Wi-Fi watchdog, run every minute by wifi-watchdog.timer.
+# Pings the gateway over the Wi-Fi interface. After FAILS_NEEDED failed runs
+# in a row it reloads the Wi-Fi driver (fixes a hung firmware, e.g. the
+# iwlwifi "Microcode SW error" on neonode1), re-applies netplan and restarts
+# k3s (the driver reload deletes flannel.1 and its routes, a k3s restart
+# rebuilds them). Logs go to the journal: journalctl -u wifi-watchdog
+set -u
+
+IFACE="{{ wifi_iface }}"
+# TARGET can be overridden for a test run (an IP that never answers).
+TARGET="${WIFI_WATCHDOG_TARGET:-{{ lan_gateway }}}"
+MODULES="{{ base_wifi_watchdog_modules | join(' ') }}"
+FAILS_NEEDED={{ base_wifi_watchdog_fails }}
+# Minimum seconds between two reloads, so a long router outage doesn't
+# turn into a reload (and k3s restart) every few minutes.
+COOLDOWN={{ base_wifi_watchdog_cooldown }}
+
+STATE=/run/wifi-watchdog
+mkdir -p "$STATE"
+
+reachable() {
+    ping -q -c 3 -W 2 -I "$IFACE" "$TARGET" >/dev/null 2>&1
+}
+
+if reachable; then
+    rm -f "$STATE/fails"
+    exit 0
+fi
+
+fails=$(( $(cat "$STATE/fails" 2>/dev/null || echo 0) + 1 ))
+echo "$fails" > "$STATE/fails"
+echo "$TARGET unreachable via $IFACE ($fails/$FAILS_NEEDED)"
+[ "$fails" -ge "$FAILS_NEEDED" ] || exit 0
+
+now=$(date +%s)
+last=$(cat "$STATE/last-reload" 2>/dev/null || echo 0)
+if [ $(( now - last )) -lt "$COOLDOWN" ]; then
+    echo "last reload $(( now - last ))s ago, cooldown ${COOLDOWN}s: waiting"
+    exit 0
+fi
+echo "$now" > "$STATE/last-reload"
+
+echo "reloading Wi-Fi driver: $MODULES"
+# Unload in list order (users of a module first), load in reverse order.
+# rmmod, not modprobe -r: Ubuntu's modprobe.d "remove iwlwifi" rule would
+# run on already-unloaded modules and log errors.
+for m in $MODULES; do
+    grep -q "^$m " /proc/modules && rmmod "$m"
+done
+sleep 2
+for m in $(echo "$MODULES" | tr ' ' '\n' | tac); do
+    modprobe "$m"
+done
+
+# Wait for the interface to come back before applying netplan.
+i=0
+while [ ! -e "/sys/class/net/$IFACE" ] && [ $i -lt 30 ]; do
+    sleep 1; i=$(( i + 1 ))
+done
+netplan apply
+
+# Give wpa_supplicant time to associate.
+i=0
+until reachable || [ $i -ge 12 ]; do
+    sleep 5; i=$(( i + 1 ))
+done
+if reachable; then
+    echo "$TARGET reachable again"
+    rm -f "$STATE/fails"
+else
+    echo "$TARGET still unreachable after reload (router down?)"
+fi
+
+if systemctl is-active --quiet k3s; then
+    echo "restarting k3s (rebuilds flannel.1 routes)"
+    systemctl restart k3s
+fi

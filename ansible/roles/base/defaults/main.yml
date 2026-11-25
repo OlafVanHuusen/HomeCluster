@@ -12,6 +12,14 @@ base_wifi_powersave_off: true
 # Time sync daemon: chrony (Ubuntu Server 26.04 default) or timesyncd.
 # Only chrony gets the onoffline timer workaround.
 base_time_service: chrony
+# Wi-Fi watchdog (tasks/watchdog.yml): off by default, enabled per host.
+base_wifi_watchdog: false
+# Driver modules to reload, users first (e.g. [iwlmvm, iwlwifi]).
+base_wifi_watchdog_modules: []
+# Failed runs in a row (1 run/min) before reloading.
+base_wifi_watchdog_fails: 3
+# Minimum seconds between two reloads.
+base_wifi_watchdog_cooldown: 900
 base_battery_name: BAT1
 base_battery_charge_types: ""
 # Network: render /etc/netplan/02-wifi.yaml (Wi-Fi, static IP, both SSIDs).

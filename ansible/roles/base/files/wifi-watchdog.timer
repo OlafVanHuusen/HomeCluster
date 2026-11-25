@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the Wi-Fi watchdog every minute
+
+[Timer]
+# Leave time after boot for Wi-Fi to come up on its own.
+OnBootSec=5min
+OnUnitActiveSec=1min
+
+[Install]
+WantedBy=timers.target
