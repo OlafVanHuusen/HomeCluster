@@ -1,0 +1,68 @@
+# cloudflared = the tunnel connector. It dials OUT to Cloudflare (no open
+# ports at home); Cloudflare sends visitors' requests back down that
+# connection, and cloudflared forwards them to the Service named in the
+# tunnel's route (configured in the Cloudflare dashboard, "remote-managed").
+# 2 replicas on different nodes = 2 independent connectors for one tunnel;
+# Cloudflare uses whichever is alive.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cloudflared
+  namespace: sites
+  labels:
+    app: cloudflared
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: cloudflared
+  template:
+    metadata:
+      labels:
+        app: cloudflared
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: cloudflared
+      containers:
+        - name: cloudflared
+          image: cloudflare/cloudflared:2026.11.2
+          args:
+            - tunnel
+            - --no-autoupdate       # the image tag decides the version
+            - --metrics=0.0.0.0:2000
+            - run
+          env:
+            # cloudflared reads the token from this variable, so it never
+            # shows up in the process list (unlike `--token` on the Surface).
+            - name: TUNNEL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: cloudflared-token
+                  key: token
+          ports:
+            - name: metrics
+              containerPort: 2000
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          # /ready answers 200 only while at least one connection to
+          # Cloudflare's edge is up -> restart the pod if it loses them all.
+          livenessProbe:
+            httpGet:
+              path: /ready
+              port: metrics
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true

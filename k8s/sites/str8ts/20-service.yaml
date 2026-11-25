@@ -1,0 +1,20 @@
+# Cluster-internal only (ClusterIP). The outside world reaches it through the
+# cloudflared pods: tunnel route -> http://str8ts.sites.svc.cluster.local:80
+apiVersion: v1
+kind: Service
+metadata:
+  name: str8ts
+  namespace: sites
+spec:
+  # Prefer a str8ts pod on the SAME node as the caller (cloudflared), and only
+  # fall back to other nodes if there is none. Measured 2026-11-25: local pod
+  # ~0.6 ms, pod on another node ~13 ms median / 25 ms p90 (VXLAN over Wi-Fi).
+  # Unlike `internalTrafficPolicy: Local`, this does NOT drop traffic when the
+  # node has no local pod, so failover still works.
+  trafficDistribution: PreferSameNode
+  selector:
+    app: str8ts
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

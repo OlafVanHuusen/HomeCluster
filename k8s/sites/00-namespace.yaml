@@ -1,0 +1,8 @@
+# One namespace for all public websites + the cloudflared tunnel that serves
+# them. Secrets in here (created by hand, never in Git):
+#   cloudflared-token  - the "home-cluster" tunnel token
+#   ghcr-pull          - (later) for private images from ghcr.io
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sites

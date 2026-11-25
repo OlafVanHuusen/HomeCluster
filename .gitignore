@@ -10,3 +10,6 @@ vault-pass*
 .vscode/
 *.swp
 .DS_Store
+# Git Bash (MSYS) writes <program>.stackdump into the current directory
+# when one of its processes crashes.
+*.stackdump

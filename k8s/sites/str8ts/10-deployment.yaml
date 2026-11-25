@@ -1,0 +1,65 @@
+# str8ts: static puzzle site (nginx serving files on :8080). Stateless, so
+# any number of replicas is fine; 2 on different nodes = survives a node loss.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: str8ts
+  namespace: sites
+  labels:
+    app: str8ts
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: str8ts
+  template:
+    metadata:
+      labels:
+        app: str8ts
+    spec:
+      # Public GHCR package -> no imagePullSecrets needed. (Private sd-* images
+      # will need `imagePullSecrets: [{name: ghcr-pull}]`.)
+      # Spread the replicas over nodes. "ScheduleAnyway" = a preference, not a
+      # rule: if only one node is up, both pods may still land there.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app: str8ts
+      containers:
+        - name: str8ts
+          # Pinned by digest = exactly the image the Surface runs today.
+          # (A tag like :latest can change underneath you; a digest can't.)
+          image: ghcr.io/olafvanhuusen/sd-str8ts@sha256:033af8ca8ebd5dd08944370d17ab5089c40a9a561db56cfbb91da9d8380a6eac
+          ports:
+            - name: http
+              containerPort: 8080
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          # Ready = gets traffic from the Service.
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 5
+          # Alive = not restarted. Slower + more tolerant than readiness.
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 20
+            failureThreshold: 3
+          # Lesson from the whoami drain test: on shutdown the pod is removed
+          # from the Service at the same moment it gets SIGTERM, and the
+          # endpoint update takes a moment to reach every node. Waiting 5 s
+          # before nginx stops lets in-flight/late requests still succeed.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
