@@ -15,6 +15,19 @@
   roles:
     - role: k3s.orchestration.prereq
 
+# TEMPORARY: fixed AppArmor container profile for Ubuntu 26.04 kernels
+# (details + removal steps in roles/k3s_apparmor_fix/tasks/main.yml).
+# Before the servers play, so a fresh node has it before k3s first starts.
+# Safe to run alone (doesn't restart k3s):
+#   ansible-playbook k3s.yml --tags apparmor
+- name: K3s AppArmor fix (remove once k3s ships containerd with the fix)
+  hosts: k3s_server
+  become: true
+  gather_facts: false
+  tags: [apparmor]
+  roles:
+    - role: k3s_apparmor_fix
+
 - name: K3s servers, one at a time
   hosts: k3s_server
   become: true
