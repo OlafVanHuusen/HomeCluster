@@ -1,0 +1,90 @@
+# moodswings: node app (express + socket.io) for an online card game.
+# Exactly ONE replica, for two reasons:
+#   - SQLite allows one writer, and the volume lives on one node anyway.
+#   - Game rooms live in the process's memory; a second pod would have
+#     different rooms (socket.io would need sticky sessions + a shared adapter).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: moodswings
+  namespace: sites
+  labels:
+    app: moodswings
+spec:
+  replicas: 1
+  # Recreate = stop the old pod BEFORE starting the new one (default
+  # RollingUpdate starts the new one first). Two pods on one SQLite file is
+  # asking for trouble, so accept a few seconds of downtime per update.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: moodswings
+  template:
+    metadata:
+      labels:
+        app: moodswings
+    spec:
+      # Run as the image's `node` user (uid/gid 1000) from the start. The
+      # volume's files already belong to 1000 (pvc-load.sh keeps the owners
+      # from the Surface).
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+      # Public GHCR package. The image holds only code; card art + card data
+      # live in the volume, not in the image.
+      containers:
+        - name: moodswings
+          # Pinned by digest = exactly what the Surface runs today.
+          image: ghcr.io/olafvanhuusen/moodswings@sha256:527a41031f028c939b9511d80807571a95468c19652ab36915336aa72f12ab52
+          # Skip the image's entrypoint script. As root it chowns the volumes,
+          # scrapes cards if cards.json is missing, then switches to `node`
+          # via `gosu`. That gosu (Go 1.19) busy-loops forever on neonode1/2
+          # (works on the Surface), so the app never started. We don't need
+          # the script: runAsUser replaces the user switch, and the volume
+          # already has the cards. An EMPTY volume would now start without
+          # cards instead of scraping them -> always fill it with pvc-load.sh.
+          command: ["node", "server/index.js"]
+          securityContext:
+            allowPrivilegeEscalation: false
+          env:
+            - name: PORT
+              value: "8080"
+            - name: COOKIE_SECURE   # cookies only over HTTPS (Cloudflare does TLS)
+              value: "1"
+            - name: TRUST_PROXY     # believe X-Forwarded-* from cloudflared
+              value: "1"
+          ports:
+            - name: http
+              containerPort: 8080
+          # One volume, two folders inside it (subPath) -> the same two mount
+          # points the Docker bind mounts used.
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+              subPath: data
+            - name: data
+              mountPath: /app/public/cards
+              subPath: cards
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            failureThreshold: 3
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: moodswings-data

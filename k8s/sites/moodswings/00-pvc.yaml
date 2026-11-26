@@ -1,0 +1,24 @@
+# A PersistentVolumeClaim = "I need 1 GiB of disk". k3s's default
+# StorageClass `local-path` answers it with a plain folder on ONE node
+# (/var/lib/rancher/k3s/storage/...). Consequences:
+#   - The node is picked when the first pod using the claim is scheduled
+#     (WaitForFirstConsumer); after that every pod using it must run there.
+#   - If that node dies, the app is down until it's back (no replica of the
+#     data). Real failover needs replicated storage = Longhorn (phase 7).
+#   - Reclaim policy is Delete: `kubectl delete pvc` deletes the data too.
+#
+# Contents (copied from the Surface with k8s/tools/pvc-load.sh):
+#   data/   cards.json + app.db (SQLite: users, sessions, decks)
+#   cards/  134 card images (.webp)
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: moodswings-data
+  namespace: sites
+spec:
+  accessModes:
+    - ReadWriteOnce   # mountable by pods on one node at a time
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi    # local-path doesn't enforce it; it's documentation
