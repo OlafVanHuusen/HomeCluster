@@ -4,3 +4,9 @@ static_ip: 192.168.178.211
 wifi_iface: wlp9s0
 # ideapad_laptop: Long_Life caps the charge at ~60 % (battery health ~77 %).
 base_battery_charge_types: Long_Life
+# Keep this empty: the 2026-11-27 fwlps=0 test did not reduce the drops.
+# The actual regression tracks kernel 7.0.0-44; use 7.0.0-43 for now.
+base_wifi_module_options: {}
+# Explicitly retain the module name so removing the last option can reload it.
+base_wifi_module_reload_modules:
+  - rtl8723be

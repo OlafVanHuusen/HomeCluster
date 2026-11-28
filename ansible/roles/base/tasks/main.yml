@@ -27,6 +27,10 @@
   ansible.builtin.import_tasks: battery.yml
   tags: [battery]
 
+- name: Wi-Fi driver options
+  ansible.builtin.import_tasks: wifidriver.yml
+  tags: [wifidriver]
+
 - name: Wi-Fi watchdog
   ansible.builtin.import_tasks: watchdog.yml
   tags: [watchdog]

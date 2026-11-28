@@ -20,6 +20,13 @@ base_wifi_watchdog_modules: []
 base_wifi_watchdog_fails: 3
 # Minimum seconds between two reloads.
 base_wifi_watchdog_cooldown: 900
+# Wi-Fi driver module options, {module: "opt=val ..."} -> modprobe.d.
+# A change reloads these modules, so list the module that owns the options
+# and has no users (fine for rtl8723be; iwlwifi would need iwlmvm first).
+base_wifi_module_options: {}
+# Modules to reload when the options file changes. This separate list is
+# needed when the final option is removed and the options mapping is empty.
+base_wifi_module_reload_modules: []
 base_battery_name: BAT1
 base_battery_charge_types: ""
 # Network: render /etc/netplan/02-wifi.yaml (Wi-Fi, static IP, both SSIDs).

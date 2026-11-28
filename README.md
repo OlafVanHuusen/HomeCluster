@@ -2,8 +2,9 @@
 
 Config as code for the home k3s mini-cluster (neonode1, neonode2, Surface).
 
-- `ansible/` – base OS setup of the nodes (Ansible)
-- `k8s/` – Kubernetes manifests (later)
+- `ansible/` – base OS setup of the nodes + the k3s cluster (Ansible)
+- `k8s/` – Kubernetes manifests (websites, cloudflared, tools)
+- **`docs/KNOWLEDGE.md` – start here:** status, access, operations, known issues
 
 ## Layout
 
