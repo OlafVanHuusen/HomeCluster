@@ -1,0 +1,84 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wgenial
+  namespace: sites
+  labels:
+    app: wgenial
+spec:
+  replicas: 1
+  # SQLite must never be mounted by an old and a new pod at the same time.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: wgenial
+  template:
+    metadata:
+      labels:
+        app: wgenial
+    spec:
+      # Created manually from the Surface deploy user's Docker config; the
+      # token is deliberately not stored in Git.
+      imagePullSecrets:
+        - name: ghcr-pull
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: wgenial
+          # Exact public image currently running on the Surface.
+          image: ghcr.io/olafvanhuusen/wgenial@sha256:f2d5bfd45d26e054ee69968fcc734b2c50417808bf0fac3c9c3a504841e8bbed
+          securityContext:
+            allowPrivilegeEscalation: false
+          env:
+            # This is a parallel test copy; production remains on the Surface.
+            - name: ORIGIN
+              value: https://wgenial-k8s.clicque.de
+            - name: PORT
+              value: "8080"
+            - name: TZ
+              value: Europe/Berlin
+            - name: DATABASE_PATH
+              value: /data/wgenial.sqlite
+            - name: UPLOAD_DIR
+              value: /data/uploads
+            - name: BACKUP_DIR
+              value: /backups
+            - name: BODY_SIZE_LIMIT
+              value: 12M
+          ports:
+            - name: http
+              containerPort: 8080
+          volumeMounts:
+            - name: storage
+              mountPath: /data
+              subPath: data
+            - name: storage
+              mountPath: /backups
+              subPath: backups
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              memory: 512Mi
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            failureThreshold: 3
+      volumes:
+        - name: storage
+          persistentVolumeClaim:
+            claimName: wgenial-data

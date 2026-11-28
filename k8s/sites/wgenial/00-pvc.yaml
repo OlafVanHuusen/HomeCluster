@@ -1,0 +1,14 @@
+# Wgenial stores its SQLite database, uploaded images, and local backups here.
+# local-path keeps this PVC on one node; it is not replicated until phase 7.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: wgenial-data
+  namespace: sites
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi

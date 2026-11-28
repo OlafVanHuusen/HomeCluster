@@ -15,9 +15,11 @@ operator's handbook: what exists, how to reach it, how to run it.
   neonode2, surface. All three are control-plane + etcd voters, all on Wi-Fi.
 - **Live on the cluster:** `str8ts.clicque.de` (since 2026-11-25) and
   `moodswings.clicque.de` (since 2026-11-27), via the Cloudflare tunnel
-  `home-cluster` (2 cloudflared pods).
+  `home-cluster` (2 cloudflared pods). A full parallel copy of Wgenial is
+  healthy in-cluster; its test hostname is still waiting for a dashboard route.
 - **Still on the Surface (Docker):** sd-hello, sd-tacta, sd-wgenial, sd-probe,
-  unstable-unicorns, rps-* (MySQL), plus the agent pipeline.
+  unstable-unicorns, rps-* (MySQL), plus the agent pipeline. `sd-hello` and
+  `sd-probe` are approved for retirement; keep `sd-tacta` there for now.
 - **Open problems:** neonode2 Wi-Fi drops are under observation after rolling
   back kernel 7.0.0-44 (§9.1), there are no automated volume backups yet
   (§9.4), and cluster images are pinned while the pipeline doesn't update them
@@ -31,7 +33,7 @@ operator's handbook: what exists, how to reach it, how to run it.
 | 3 | Ansible repo, base role, netplan | ✅ |
 | 4 | k3s HA + kubectl hands-on | ✅ |
 | 5 | Backup box + S3 target for etcd snapshots | ⏸ no hardware |
-| 6 | Move the websites in | 🔄 2 of ~8 apps |
+| 6 | Move the websites in | 🔄 2 live + Wgenial parallel copy |
 | 7 | Longhorn, off-site backup, GitOps, monitoring, kube-vip, VLANs | – |
 | 8 | Retire the Surface's Docker/CasaOS setup | – |
 
@@ -113,7 +115,7 @@ operator's handbook: what exists, how to reach it, how to run it.
 | Wi-Fi PSK, k3s join token | `ansible/inventory/group_vars/all/vault.yml` (encrypted: `vault_wifi_psk`, `vault_k3s_token`) |
 | `home-cluster` tunnel token | WSL `~/.secrets/cf-home-cluster-token` → k8s Secret `sites/cloudflared-token` (created by hand) |
 | Surface tunnel token | on the cloudflared command line on the Surface (visible in `ps`, to-do) |
-| GHCR pull login | claudedev's `~/.docker/config.json` on the Surface (30-day PAT; renewed 2026-11-18) |
+| GHCR pull login | claudedev's `~/.docker/config.json` on the Surface (30-day PAT; renewed 2026-11-18) → k8s Secret `sites/ghcr-pull` (created by hand; currently used by Wgenial) |
 
 ### Web UIs and accounts
 
@@ -148,7 +150,7 @@ ansible/
 k8s/
   hello/                  learning app: whoami ×3, NodePort :30080
   sites/                  ns "sites": public websites + cloudflared
-    cloudflared/  str8ts/  moodswings/
+    cloudflared/  str8ts/  moodswings/  wgenial/
   tools/pvc-load.sh       replace a PVC's contents with a tar file
 ```
 
@@ -221,6 +223,7 @@ kubeconfig.
 | `sites` | `cloudflared` ×2 | tunnel `home-cluster`, `cloudflare/cloudflared:2026.11.2`, token from Secret `cloudflared-token`, liveness on `/ready` |
 | `sites` | `str8ts` ×2 | static nginx, image pinned by digest, Service `trafficDistribution: PreferSameNode`, `preStop` sleep 5 s |
 | `sites` | `moodswings` ×1 | node + socket.io, SQLite; local-path PVC `moodswings-data` (1 Gi) **on neonode2**; `Recreate`; runs as uid 1000 with `command: [node, server/index.js]` (skips the image's gosu entrypoint) |
+| `sites` | `wgenial` ×1 | parallel test copy; SvelteKit + SQLite; local-path PVC `wgenial-data` (1 Gi) **on neonode1**; `Recreate`; exact Surface image digest; private GHCR pull via manually-created Secret `ghcr-pull` |
 
 ### Traffic path
 
@@ -231,6 +234,8 @@ visitor → Cloudflare edge → tunnel "home-cluster" → cloudflared pod
 
 Routes (public hostname → service URL) are set in the Cloudflare dashboard,
 not in Git. Current routes: `str8ts.clicque.de`, `moodswings.clicque.de`.
+Pending test route: `wgenial-k8s.clicque.de` →
+`http://wgenial.sites.svc.cluster.local:80`.
 
 ### Recipe: moving a site from the Surface
 
@@ -273,6 +278,9 @@ Rollback = reverse step 4 with the Surface service URL (str8ts
   `sd-probe` 8199, `unstable-unicorns` 8001/8081, `rps-frontend-prod` 3000,
   `rps-backend-prod` **0.0.0.0:8080** (LAN-exposed), `rps-mysql-prod`,
   `watchtower` (updates unstable-unicorns).
+- `sd-wgenial` remains the production copy. On 2026-11-28 a consistent live
+  SQLite snapshot plus uploads and the backup tree was copied to the cluster;
+  the Surface container was not stopped or changed.
 - **Agent pipeline** (`../remoteClaudeCode/`, read its `docs/KNOWLEDGE.md`):
   GitHub issue with label → Claude implements → Codex reviews → owner merges
   → GHCR image → `deployctl` deploys via Compose on ports 8100–8199 →
@@ -366,10 +374,16 @@ ssh neonode1 'journalctl -u wifi-watchdog --since today'
    Removal steps are at the top of `roles/k3s_apparmor_fix/tasks/main.yml`.
 3. **etcd on HDD + Wi-Fi** is practice only. Production target: wired + SSD.
 4. **No automated volume backups.** `moodswings-data` exists only on
-   neonode2's disk. A consistent manual tar from 2026-11-28 is on the PC at
+   neonode2's disk and `wgenial-data` only on neonode1's disk. A consistent
+   manual Moodswings tar from 2026-11-28 is on the PC at
    `C:\Users\lclic\HomeServerBackups\moodswings-20261128T2110Z.tar`
    (8,284,160 bytes, 139 entries, SHA-256 `97478e9d30365d16b46f5d523ec2b48e5ca0fce2e23576f7bda4ae9096292df7`).
-   The stopped Surface copy is older; etcd snapshots remain local only.
+   The Wgenial import tar is
+   `C:\Users\lclic\HomeServerBackups\wgenial-20261128T231805.tar`
+   (10,752,000 bytes, 39 files, SHA-256
+   `da9ec7a36ab18d007e28fa72a9ed087e7ce45744faa36c472035c1761546955e`).
+   The stopped Moodswings Surface copy is older; etcd snapshots remain local
+   only.
 5. **Pinned images:** cluster apps use image digests; the pipeline still
    deploys only to the Surface → app updates don't reach the cluster until
    the manifests are bumped or the pipeline targets the cluster.
@@ -381,17 +395,21 @@ ssh neonode1 'journalctl -u wifi-watchdog --since today'
 ## 10. What's next
 
 1. neonode2: count `AP off` drops after 24 h on the restored 7.0.0-43 kernel.
-2. Move the stateless sites: `sd-tacta`, `sd-hello`, `sd-probe` (decide if
-   hello/probe are still needed; `hello.clicque.de` has no DNS record).
-3. Stopgap backup of PVCs (e.g. a nightly tar to the PC or the Surface).
-4. `sd-wgenial` (SQLite, same pattern as moodswings).
-5. Decide how apps get updated on the cluster (agent pipeline → k8s, or
-   GitOps), then `unstable-unicorns`; RPS arena last (needs a redesign: its
-   backend starts bot containers via `docker.sock`; 6.4 GB MySQL → MariaDB
-   Operator).
-6. Phase 5 backup box (Futro S720?) + off-site (Hetzner Storage Box or
-   family), then phase 7 (Longhorn, kube-vip, monitoring, GitOps).
-7. Smaller to-dos: Surface cloudflared token → root-only file; Shelly plug
+2. Retire `sd-hello` and `sd-probe`; leave `sd-tacta` on the Surface for now.
+3. Add the Wgenial test route shown above and exercise the parallel copy.
+4. Move only the stateless RPS frontend as the next practice migration; keep
+   its backend, Docker sandboxes, and MySQL on the Surface.
+5. Start a small "phase 7a" before another stateful cutover: automated
+   off-node PVC backups first, then pilot Longhorn with the disposable Wgenial
+   copy. Do not block the easy stateless moves on the rest of phase 7.
+6. Decide how apps get updated on the cluster (agent pipeline → k8s, or
+   GitOps), then revisit `unstable-unicorns` after its rewrite. Full RPS arena
+   remains last: its backend starts bot containers via `docker.sock`, and its
+   MySQL volume is about 8 GB.
+7. Phase 5 backup box (Futro S720?) + off-site (Hetzner Storage Box or
+   family), then the remaining phase 7 work (kube-vip, monitoring, GitOps,
+   VLANs).
+8. Smaller to-dos: Surface cloudflared token → root-only file; Shelly plug
    IPs (`/rpc/Switch.GetStatus?id=0`); neonode1 BIOS charge limit; old Wi-Fi
    profiles on the Surface; SSH/Ansible hardening; later more nodes
    (Futro S930 / S940n, ≥ 8 GB RAM + fio test before joining etcd).
