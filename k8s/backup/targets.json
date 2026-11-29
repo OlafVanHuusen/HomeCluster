@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "ignoredPvcs": [],
+  "targets": [
+    {
+      "namespace": "sites",
+      "pvc": "moodswings-data",
+      "podSelector": "app=moodswings",
+      "profile": "sqlite-better-sqlite3",
+      "mounts": [
+        {
+          "source": "/app/data",
+          "archive": "data"
+        },
+        {
+          "source": "/app/public/cards",
+          "archive": "cards"
+        }
+      ],
+      "databases": [
+        {
+          "source": "/app/data/app.db",
+          "archive": "data/app.db"
+        }
+      ]
+    },
+    {
+      "namespace": "sites",
+      "pvc": "wgenial-data",
+      "podSelector": "app=wgenial",
+      "profile": "sqlite-better-sqlite3",
+      "mounts": [
+        {
+          "source": "/data",
+          "archive": "data"
+        },
+        {
+          "source": "/backups",
+          "archive": "backups"
+        }
+      ],
+      "databases": [
+        {
+          "source": "/data/wgenial.sqlite",
+          "archive": "data/wgenial.sqlite"
+        }
+      ]
+    }
+  ]
+}
