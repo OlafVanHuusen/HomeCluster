@@ -4,9 +4,11 @@ static_ip: 192.168.178.211
 wifi_iface: wlp9s0
 # ideapad_laptop: Long_Life caps the charge at ~60 % (battery health ~77 %).
 base_battery_charge_types: Long_Life
-# Keep this empty: the 2026-11-27 fwlps=0 test did not reduce the drops.
-# The actual regression tracks kernel 7.0.0-44; use 7.0.0-43 for now.
-base_wifi_module_options: {}
+# Controlled test started 2026-11-29: ACPI says ASPM is unsupported, but this
+# PCIe link and rtl8723be both had it enabled. Keep kernel 7.0.0-43 pinned.
+# Rollback after the test: restore this mapping to {} and run tag wifidriver.
+base_wifi_module_options:
+  rtl8723be: "aspm=0"
 # Explicitly retain the module name so removing the last option can reload it.
 base_wifi_module_reload_modules:
   - rtl8723be

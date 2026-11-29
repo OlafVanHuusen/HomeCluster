@@ -1,7 +1,7 @@
 # Home cluster: knowledge file
 
 Everything needed to understand, access and operate the home k3s cluster and
-this repo. **State as of 2026-11-28.**
+this repo. **State as of 2026-11-29.**
 
 The roadmap, decisions and detailed history live in the plan file
 `../home-cluster-summary.md` (next to this repo, not in Git). This file is the
@@ -16,14 +16,15 @@ operator's handbook: what exists, how to reach it, how to run it.
 - **Live on the cluster:** `str8ts.clicque.de` (since 2026-11-25) and
   `moodswings.clicque.de` (since 2026-11-27), via the Cloudflare tunnel
   `home-cluster` (2 cloudflared pods). A full parallel copy of Wgenial is
-  healthy in-cluster; its test hostname is still waiting for a dashboard route.
-- **Still on the Surface (Docker):** sd-hello, sd-tacta, sd-wgenial, sd-probe,
-  unstable-unicorns, rps-* (MySQL), plus the agent pipeline. `sd-hello` and
-  `sd-probe` are approved for retirement; keep `sd-tacta` there for now.
-- **Open problems:** neonode2 Wi-Fi drops are under observation after rolling
-  back kernel 7.0.0-44 (§9.1), there are no automated volume backups yet
-  (§9.4), and cluster images are pinned while the pipeline doesn't update them
-  (§9.5).
+  healthy at `wgenial-k8s.clicque.de`; production Wgenial is still on the
+  Surface.
+- **Still on the Surface (Docker):** sd-tacta, sd-wgenial, unstable-unicorns,
+  rps-* (MySQL), plus the agent pipeline. `sd-hello` and `sd-probe` were
+  retired on 2026-11-28; keep `sd-tacta` there for now.
+- **Open problems:** neonode2's RTL8723BE receive path still drops despite the
+  rollback from kernel 7.0.0-44 (§9.1), the PC is only a temporary backup
+  target (§9.4), and cluster images are pinned while the pipeline doesn't
+  update them (§9.5).
 
 | Phase | What | Status |
 |---|---|---|
@@ -34,7 +35,7 @@ operator's handbook: what exists, how to reach it, how to run it.
 | 4 | k3s HA + kubectl hands-on | ✅ |
 | 5 | Backup box + S3 target for etcd snapshots | ⏸ no hardware |
 | 6 | Move the websites in | 🔄 2 live + Wgenial parallel copy |
-| 7 | Longhorn, off-site backup, GitOps, monitoring, kube-vip, VLANs | – |
+| 7 | Backups, Longhorn, off-site, GitOps, monitoring, kube-vip, VLANs | 🔄 PC PVC backups done |
 | 8 | Retire the Surface's Docker/CasaOS setup | – |
 
 ---
@@ -116,6 +117,7 @@ operator's handbook: what exists, how to reach it, how to run it.
 | `home-cluster` tunnel token | WSL `~/.secrets/cf-home-cluster-token` → k8s Secret `sites/cloudflared-token` (created by hand) |
 | Surface tunnel token | on the cloudflared command line on the Surface (visible in `ps`, to-do) |
 | GHCR pull login | claudedev's `~/.docker/config.json` on the Surface (30-day PAT; renewed 2026-11-18) → k8s Secret `sites/ghcr-pull` (created by hand; currently used by Wgenial) |
+| Restic repository password | Windows DPAPI file `%LOCALAPPDATA%\HomeClusterBackup\restic-password.dpapi`; decryptable only by this Windows user on this PC |
 
 ### Web UIs and accounts
 
@@ -151,7 +153,8 @@ k8s/
   hello/                  learning app: whoami ×3, NodePort :30080
   sites/                  ns "sites": public websites + cloudflared
     cloudflared/  str8ts/  moodswings/  wgenial/
-  tools/pvc-load.sh       replace a PVC's contents with a tar file
+  backup/targets.json     every PVC and its application-aware backup profile
+  tools/                  PVC restore/export helpers + Windows backup runner
 ```
 
 ---
@@ -233,8 +236,8 @@ visitor → Cloudflare edge → tunnel "home-cluster" → cloudflared pod
 ```
 
 Routes (public hostname → service URL) are set in the Cloudflare dashboard,
-not in Git. Current routes: `str8ts.clicque.de`, `moodswings.clicque.de`.
-Pending test route: `wgenial-k8s.clicque.de` →
+not in Git. Current routes: `str8ts.clicque.de`, `moodswings.clicque.de`, and
+the test route `wgenial-k8s.clicque.de` →
 `http://wgenial.sites.svc.cluster.local:80`.
 
 ### Recipe: moving a site from the Surface
@@ -273,11 +276,12 @@ Rollback = reverse step 4 with the Surface service URL (str8ts
 ## 7. The Surface (production Docker host)
 
 - Containers (ports bound to `127.0.0.1`, served by its own cloudflared
-  tunnel): `sd-hello` 8100, `sd-moodswings` 8101 (**stopped**, moved),
-  `sd-wgenial` 8102, `sd-str8ts` 8103 (fallback), `sd-tacta` 8104,
-  `sd-probe` 8199, `unstable-unicorns` 8001/8081, `rps-frontend-prod` 3000,
+  tunnel): `sd-moodswings` 8101 (**stopped**, moved), `sd-wgenial` 8102,
+  `sd-str8ts` 8103 (fallback), `sd-tacta` 8104,
+  `unstable-unicorns` 8001/8081, `rps-frontend-prod` 3000,
   `rps-backend-prod` **0.0.0.0:8080** (LAN-exposed), `rps-mysql-prod`,
-  `watchtower` (updates unstable-unicorns).
+  `watchtower` (updates unstable-unicorns). `sd-hello` and `sd-probe` were
+  deleted on 2026-11-28.
 - `sd-wgenial` remains the production copy. On 2026-11-28 a consistent live
   SQLite snapshot plus uploads and the backup tree was copied to the cluster;
   the Surface container was not stopped or changed.
@@ -339,6 +343,39 @@ ssh neonode2 'sudo journalctl -k -b | grep -c "AP off"'
 ssh neonode1 'journalctl -u wifi-watchdog --since today'
 ```
 
+### PC-based PVC backups (temporary phase 7a target)
+
+- Windows Scheduled Task `HomeCluster-PVC-Backup` runs every day at 13:00
+  local time. Missed runs start after the PC is back and this Windows user logs
+  in; failed runs retry every two hours, up to five times. It also runs on
+  battery and refuses overlapping instances.
+- Entry point: `k8s/tools/run-pvc-backup.ps1`. Logs are written to
+  `D:\HomeServerBackups\logs`. Run the script manually in PowerShell for an
+  on-demand backup.
+- `k8s/backup/targets.json` is the registry. The exporter refuses to run if a
+  current PVC is not registered, so every new stateful service needs a target
+  and a suitable consistency profile. The current SQLite profile uses the
+  application's `better-sqlite3` to make and integrity-check an online copy.
+- Data path: make the consistent archive in the application pod's `/tmp`,
+  briefly copy the completed archive to a hidden directory on its PVC, stream
+  it from the owning node over SSH, compare SHA-256, then remove all staging
+  files. Bulk data does not use `kubectl cp`.
+- The encrypted Restic repository is
+  `D:\HomeServerBackups\home-cluster-restic`; current export staging is next
+  to it. Retention is 7 daily, 7 weekly, 7 monthly and 7 yearly snapshots.
+  List snapshots by running the Restic executable with `-r` and that path
+  after loading the DPAPI-protected password.
+- Kubernetes has no generic built-in command that makes application-consistent
+  backups of arbitrary local-path PVCs. CSI snapshots also require a capable
+  storage driver and are not automatically database-consistent. The longer
+  term direction is Velero with Kopia and object storage (plus database hooks),
+  once the backup box exists.
+- Upstream Kubernetes issue
+  [`kubernetes/kubernetes#142376`](https://github.com/kubernetes/kubernetes/issues/142376)
+  can truncate an
+  exec/cp stream when the remote process exits before buffered output drains.
+  That is why the exporter uses SSH as the actual file-transfer protocol.
+
 - **After any Wi-Fi driver reload** (manual or watchdog):
   `sudo systemctl restart k3s` on that node. Unloading the driver deletes the
   VXLAN device `flannel.1`; flannel recreates it without routes → the node is
@@ -355,35 +392,41 @@ ssh neonode1 'journalctl -u wifi-watchdog --since today'
 
 ## 9. Known issues
 
-1. **neonode2 Wi-Fi drops (kernel regression).** `rtlwifi: AP off, try to
-   reconnect now` = no beacons for 10 s → forced reconnect (logged in pairs).
-   Per boot: kernel 7.0.0-43 → 2 and 5 lines in a week each; kernel
-   **7.0.0-44** (booted 2026-11-25 22:38) → 154 lines in 3 days. Each drop
-   stalls pods on neonode2 for 10–20 s, restarts its cloudflared pod (24
-   restarts in 37 h) and sometimes k3s (`leaderelection lost`). Test step 1
-   `fwlps=0` (2026-11-26 23:55) did **not** help (~57 lines/day vs 46
-   before). On 2026-11-28 ~21:15 UTC, neonode2 was drained, `fwlps=0` was
-   removed, and it rebooted successfully into 7.0.0-43. GRUB is persistently
-   saved to that kernel; k3s, flannel and the node readiness checks passed,
-   with 0 `AP off` lines after the first four minutes. Count again after 24 h.
-   neonode1 also has 7.0.0-44 installed → do not let its next reboot select it.
+1. **neonode2 RTL8723BE receive stalls.** `rtlwifi: AP off, try to reconnect
+   now` means five consecutive two-second watchdog periods with no received
+   beacon and no unicast traffic. Signal is strong (~-35 dBm average), stable
+   neonode1 is weaker on the same extender, and TX retry/failure counters are
+   clean: this is the Realtek card/driver/PCI receive path going deaf, not weak
+   RF. Reconnects repeatedly produce an IOMMU/DMA warning through
+   `_rtl8723be_return_beacon_queue_skb`. The strongest mechanism to test is
+   PCIe ASPM: BIOS/ACPI says ASPM is unsupported and the kernel says it disabled
+   it, but the link still shows L0s/L1 and the module has `aspm=1`.
+   `fwlps=0` did not help. Kernel **7.0.0-44** strongly amplified the fault
+   (156 events in ~71 h versus 2 and 5 in week-long `-43` boots), but the Wi-Fi
+   module source hashes are identical and current `-43` still reproduced two
+   events under transfer work, so `-44` is an amplifier rather than the whole
+   cause. GRUB remains pinned to `7.0.0-43`; retain it as rollback when testing
+   `-45` or later. The controlled `aspm=0` test started 2026-11-29 00:47 UTC
+   on `-43`: the live module parameter is `0`, PCI `LnkCtl` reports ASPM
+   disabled, ordinary Wi-Fi power saving remains off, and the starting count
+   is 2 `AP off` events from before the change. Check the delta after one hour,
+   then observe 24–48 h and run one bounded SSH transfer. Permanent reliability
+   fix for an etcd voter is Ethernet or a better-supported adapter.
 2. **Ubuntu 26.04 AppArmor bug** (kernel ≥ 7.0.0-42): processes in one
    container can't signal each other (gosu hangs). Temporary role
    `k3s_apparmor_fix` installs a fixed profile. Remove once k3s ships a
    containerd with PR #14487 (probably ≥ 2.3.8; k3s v1.37.2 has 2.3.7).
    Removal steps are at the top of `roles/k3s_apparmor_fix/tasks/main.yml`.
 3. **etcd on HDD + Wi-Fi** is practice only. Production target: wired + SSD.
-4. **No automated volume backups.** `moodswings-data` exists only on
-   neonode2's disk and `wgenial-data` only on neonode1's disk. A consistent
-   manual Moodswings tar from 2026-11-28 is on the PC at
-   `C:\Users\lclic\HomeServerBackups\moodswings-20261128T2110Z.tar`
-   (8,284,160 bytes, 139 entries, SHA-256 `97478e9d30365d16b46f5d523ec2b48e5ca0fce2e23576f7bda4ae9096292df7`).
-   The Wgenial import tar is
-   `C:\Users\lclic\HomeServerBackups\wgenial-20261128T231805.tar`
-   (10,752,000 bytes, 39 files, SHA-256
-   `da9ec7a36ab18d007e28fa72a9ed087e7ce45744faa36c472035c1761546955e`).
-   The stopped Moodswings Surface copy is older; etcd snapshots remain local
-   only.
+4. **PC PVC backups are operational but temporary.** Automated,
+   application-consistent backups of both current PVCs started 2026-11-29;
+   the initial Restic repository check found no errors and the real scheduled
+   task completed with result code 0. The PC is outside the cluster, which is
+   good failure-domain separation, but it is still in the same home and is not
+   append-only/off-site. `moodswings-data` and `wgenial-data` also remain
+   single-node local-path volumes between backups, and etcd snapshots remain
+   local only. Move the repository to a dedicated backup box/object store and
+   add an encrypted off-site copy later.
 5. **Pinned images:** cluster apps use image digests; the pipeline still
    deploys only to the Surface → app updates don't reach the cluster until
    the manifests are bumped or the pipeline targets the cluster.
@@ -394,22 +437,21 @@ ssh neonode1 'journalctl -u wifi-watchdog --since today'
 
 ## 10. What's next
 
-1. neonode2: count `AP off` drops after 24 h on the restored 7.0.0-43 kernel.
-2. Retire `sd-hello` and `sd-probe`; leave `sd-tacta` on the Surface for now.
-3. Add the Wgenial test route shown above and exercise the parallel copy.
-4. Move only the stateless RPS frontend as the next practice migration; keep
+1. neonode2: controlled `rtl8723be aspm=0` test on kernel 7.0.0-43, then the
+   lower-probability Bluetooth/extender/IOMMU tests only if needed.
+2. Exercise the Wgenial parallel copy through its test hostname.
+3. Move only the stateless RPS frontend as the next practice migration; keep
    its backend, Docker sandboxes, and MySQL on the Surface.
-5. Start a small "phase 7a" before another stateful cutover: automated
-   off-node PVC backups first, then pilot Longhorn with the disposable Wgenial
-   copy. Do not block the easy stateless moves on the rest of phase 7.
-6. Decide how apps get updated on the cluster (agent pipeline → k8s, or
+4. Pilot Longhorn with the disposable Wgenial copy now that automated off-node
+   PVC backups exist. Do not block easy stateless moves on the rest of phase 7.
+5. Decide how apps get updated on the cluster (agent pipeline → k8s, or
    GitOps), then revisit `unstable-unicorns` after its rewrite. Full RPS arena
    remains last: its backend starts bot containers via `docker.sock`, and its
    MySQL volume is about 8 GB.
-7. Phase 5 backup box (Futro S720?) + off-site (Hetzner Storage Box or
+6. Phase 5 backup box (Futro S720?) + off-site (Hetzner Storage Box or
    family), then the remaining phase 7 work (kube-vip, monitoring, GitOps,
    VLANs).
-8. Smaller to-dos: Surface cloudflared token → root-only file; Shelly plug
+7. Smaller to-dos: Surface cloudflared token → root-only file; Shelly plug
    IPs (`/rpc/Switch.GetStatus?id=0`); neonode1 BIOS charge limit; old Wi-Fi
    profiles on the Surface; SSH/Ansible hardening; later more nodes
    (Futro S930 / S940n, ≥ 8 GB RAM + fio test before joining etcd).
