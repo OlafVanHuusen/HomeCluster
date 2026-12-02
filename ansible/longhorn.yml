@@ -1,0 +1,17 @@
+# Prepare every k3s node for Longhorn's V1 data engine.
+#
+# This playbook installs host-side dependencies only. It does not install
+# Longhorn or create, attach, migrate, or delete any Kubernetes volume.
+# Nodes are changed one at a time so a package or service problem cannot affect
+# the whole three-member control-plane at once.
+#
+#   Preview: ansible-playbook longhorn.yml --check --diff
+#   Apply:   ansible-playbook longhorn.yml
+
+- name: Longhorn V1 host prerequisites
+  hosts: k3s_server
+  become: true
+  gather_facts: false
+  serial: 1
+  roles:
+    - role: longhorn_prereqs

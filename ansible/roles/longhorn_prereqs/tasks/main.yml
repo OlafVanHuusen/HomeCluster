@@ -1,0 +1,77 @@
+---
+# Host dependencies for Longhorn's V1 data engine. Longhorn itself is installed
+# separately in Kubernetes; keeping this in Ansible makes fresh/rebuilt nodes
+# receive the same prerequisite packages and services before they join storage.
+
+- name: Install Longhorn V1 host packages
+  ansible.builtin.apt:
+    name:
+      - cryptsetup
+      - nfs-common
+      - open-iscsi
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Load the Longhorn kernel modules now and at boot
+  community.general.modprobe:
+    name: "{{ item }}"
+    state: present
+    persistent: present
+  loop:
+    - dm_crypt
+    - iscsi_tcp
+    - nfs
+
+# On a host where open-iscsi is not installed yet, check mode reports the
+# package change without creating these units. Skip service operations in that
+# case; the real run performs and verifies them.
+- name: Enable and start the iSCSI daemon socket
+  ansible.builtin.systemd_service:
+    name: iscsid.socket
+    enabled: true
+    state: started
+  when: not ansible_check_mode
+
+- name: Enable and start the iSCSI daemon
+  ansible.builtin.systemd_service:
+    name: iscsid.service
+    enabled: true
+    state: started
+  when: not ansible_check_mode
+
+- name: Read the available systemd services
+  ansible.builtin.service_facts:
+
+# multipathd can claim Longhorn's /dev/sdX iSCSI devices and prevent them from
+# mounting. These nodes have no multipath/SAN devices (`multipath -ll` is empty),
+# so disabling the unused daemon is safer than maintaining a broad disk-name
+# blacklist.
+- name: Stop and disable the unused multipath daemon
+  ansible.builtin.systemd_service:
+    name: multipathd.service
+    enabled: false
+    state: stopped
+  when: "'multipathd.service' in ansible_facts.services"
+
+- name: Stop and disable the unused multipath socket
+  ansible.builtin.systemd_service:
+    name: multipathd.socket
+    enabled: false
+    state: stopped
+  when: "'multipathd.socket' in ansible_facts.services"
+
+- name: Verify the Longhorn host prerequisites
+  ansible.builtin.shell: |
+    set -e
+    command -v iscsiadm
+    command -v mount.nfs
+    command -v cryptsetup
+    command -v dmsetup
+    systemctl is-active --quiet iscsid.service
+    test -d /sys/module/dm_crypt
+    test -d /sys/module/iscsi_tcp
+    test -d /sys/module/nfs
+    ! systemctl is-active --quiet multipathd.service
+  changed_when: false
+  when: not ansible_check_mode

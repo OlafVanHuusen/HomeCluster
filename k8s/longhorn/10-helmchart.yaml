@@ -1,0 +1,50 @@
+# Install Longhorn 1.13.0 through k3s's built-in Helm controller. The chart is
+# pinned to the immutable official GitHub release archive instead of following
+# a moving repository version. This installs Longhorn itself but creates no
+# application volumes.
+#
+# Replica disks are created only on nodes carrying this label:
+#   node.longhorn.io/create-default-disk=true
+# Currently that means neonode1 and neonode2; do not label the Surface while it
+# remains a production Docker host with limited free disk space.
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: longhorn
+  namespace: kube-system
+spec:
+  chart: https://github.com/longhorn/charts/releases/download/longhorn-1.13.0/longhorn-1.13.0.tgz
+  targetNamespace: longhorn-system
+  createNamespace: false
+  timeout: 10m
+  # Stop for inspection instead of retrying a broken install forever.
+  failurePolicy: abort
+  valuesContent: |-
+    persistence:
+      # Keep k3s local-path as the cluster default. Workloads must explicitly
+      # request Longhorn while this is still a pilot.
+      defaultClass: false
+      defaultClassReplicaCount: 2
+      defaultDataLocality: best-effort
+      reclaimPolicy: Retain
+      volumeBindingMode: WaitForFirstConsumer
+      dataEngine: v1
+
+    defaultSettings:
+      createDefaultDiskLabeledNodes: true
+      defaultDataLocality: best-effort
+      defaultReplicaCount: '{"v1":"2","v2":"2"}'
+      replicaSoftAntiAffinity: false
+      replicaAutoBalance: least-effort
+      allowVolumeCreationWithDegradedAvailability: false
+      storageOverProvisioningPercentage: 100
+      storageMinimalAvailablePercentage: 25
+      storageReservedPercentageForDefaultDisk: 30
+      # We track versions ourselves and do not need the external upgrade
+      # responder/anonymous usage report for this home-cluster pilot.
+      upgradeChecker: false
+      v1DataEngine: true
+      v2DataEngine: false
+
+    ingress:
+      enabled: false
