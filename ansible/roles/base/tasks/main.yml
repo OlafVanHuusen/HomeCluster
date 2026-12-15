@@ -3,8 +3,13 @@
   ansible.builtin.assert:
     that:
       - vault_wifi_ssids is defined
+      - vault_wifi_ssids is sequence
+      - vault_wifi_ssids is not string
+      - vault_wifi_ssids is not mapping
       - vault_wifi_ssids | length > 0
       - vault_wifi_psk is defined
+      - vault_wifi_psk is string
+      - vault_wifi_psk | length > 0
     fail_msg: "vault.yml needs vault_wifi_ssids and vault_wifi_psk (see README)"
     quiet: true
   tags: [always]
