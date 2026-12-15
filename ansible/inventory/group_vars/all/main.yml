@@ -18,9 +18,8 @@ lan_prefix: 24
 
 # --- Wi-Fi ---
 # Both SSIDs share one password; the extender SSID is listed first.
-wifi_ssids:
-  - "HomeWiFi_EXT"
-  - "HomeWiFi"
+# The SSID names live in vault.yml (encrypted) like the password.
+wifi_ssids: "{{ vault_wifi_ssids }}"
 # Defined in vault.yml (encrypted). Only evaluated when a task uses it (step 3).
 wifi_psk: "{{ vault_wifi_psk }}"
 

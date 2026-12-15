@@ -60,6 +60,7 @@ so use **Ubuntu 26.04** in WSL (Python 3.14, same as the nodes).
    ansible-galaxy collection install -r requirements.yml
    ansible-vault create inventory/group_vars/all/vault.yml
    # content:  vault_wifi_psk: "<Wi-Fi password>"
+   #           vault_wifi_ssids: ["<extender SSID>", "<router SSID>"]
    ```
 
 ## Usage (from `ansible/`)
