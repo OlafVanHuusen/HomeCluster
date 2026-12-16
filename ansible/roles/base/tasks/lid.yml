@@ -1,3 +1,14 @@
+# A fresh Ubuntu Server 26.04 has no logind.conf.d (found on neonode2's
+# reinstall 2026-12-16); the older installs had it.
+- name: Drop-in directory for logind
+  ansible.builtin.file:
+    path: /etc/systemd/logind.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  when: base_lid_ignore
+
 - name: Ignore the lid switch
   ansible.builtin.copy:
     src: 10-lid-ignore.conf
