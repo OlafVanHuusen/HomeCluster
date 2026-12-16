@@ -15,7 +15,8 @@
 #      SQLite -wal/-shm files next to a fresh app.db can corrupt it.
 #   4. Prints file count + one checksum over all files, then deletes the pod.
 #      Compare the checksum with the same command on the source host:
-#        cd <src> && find . -type f -exec md5sum {} + | sort -k2 | md5sum
+#        cd <src> && find . -type f -exec md5sum {} + | LC_ALL=C sort -k2 | md5sum
+#      (LC_ALL=C: busybox sorts bytewise; GNU sort in a UTF-8 locale doesn't)
 #
 # [node]: only matters while the PVC is still unbound (k3s local-path creates
 # the volume on the node of the FIRST pod that uses it). Once bound, the

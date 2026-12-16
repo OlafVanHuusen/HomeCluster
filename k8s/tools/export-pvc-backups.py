@@ -24,6 +24,17 @@ from typing import Any
 
 SUPPORTED_PROFILES = {"files", "sqlite-better-sqlite3"}
 
+# kubectl command prefix. select_api_server() appends --server=... when the
+# kubeconfig's own API server is down
+KUBECTL: list[str] = ["kubectl"]
+DEFAULT_API_SERVERS = [
+    "https://192.168.178.213:6443",  # neonode3
+    "https://192.168.178.211:6443",  # neonode2
+    "https://192.168.178.212:6443",  # surface
+]
+SSH_USER = os.environ.get("HOME_CLUSTER_SSH_USER", "neo")
+_node_ips: dict[str, str] = {}
+
 
 def run(
     command: list[str],
@@ -41,8 +52,55 @@ def run(
 
 
 def kubectl_json(arguments: list[str]) -> dict[str, Any]:
-    result = run(["kubectl", *arguments, "-o", "json"], capture=True)
+    result = run([*KUBECTL, *arguments, "-o", "json"], capture=True)
     return json.loads(result.stdout)
+
+
+def api_ready(extra: list[str]) -> bool:
+    probe = ["kubectl", *extra, "--request-timeout=8s", "get", "--raw", "/readyz"]
+    print(f"+ {shlex.join(probe)}", flush=True)
+    result = subprocess.run(probe, text=True, capture_output=True)
+    return result.returncode == 0
+
+
+def select_api_server() -> None:
+    """Use the kubeconfig's server if it answers, else the first live voter."""
+    if api_ready([]):
+        return
+    configured = os.environ.get("HOME_CLUSTER_API_SERVERS")
+    servers = configured.split(",") if configured else DEFAULT_API_SERVERS
+    for server in servers:
+        extra = [f"--server={server.strip()}"]
+        if api_ready(extra):
+            print(f"kubeconfig API server unreachable; using {server}", flush=True)
+            KUBECTL.extend(extra)
+            return
+    raise RuntimeError("No Kubernetes API server is reachable")
+
+
+def node_ip(node: str) -> str:
+    if node not in _node_ips:
+        addresses = kubectl_json(["get", "node", node])["status"]["addresses"]
+        internal = [a["address"] for a in addresses if a["type"] == "InternalIP"]
+        if not internal:
+            raise RuntimeError(f"Node {node} has no InternalIP")
+        _node_ips[node] = internal[0]
+    return _node_ips[node]
+
+
+def ssh_base(ssh_client: str, node: str) -> list[str]:
+    return [
+        ssh_client,
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=15",
+        "-o",
+        f"HostKeyAlias={node}",
+        "-l",
+        SSH_USER,
+        node_ip(node),
+    ]
 
 
 def target_key(target: dict[str, Any]) -> str:
@@ -157,7 +215,7 @@ def validate_coverage(config: dict[str, Any]) -> list[tuple[dict[str, Any], dict
 def remote_shell(namespace: str, pod: str, container: str, command: str) -> None:
     run(
         [
-            "kubectl",
+            *KUBECTL,
             "-n",
             namespace,
             "exec",
@@ -179,10 +237,12 @@ def resolve_ssh_client(explicit: Path | None) -> str:
     configured = os.environ.get("HOME_CLUSTER_SSH")
     if configured:
         candidates.append(configured)
-    candidates.append("/mnt/c/Program Files/Git/usr/bin/ssh.exe")
+    # WSL's own ssh first: a VPN on Windows (seen 2026-12-16) blocks the
+    # Windows ssh.exe from reaching the LAN while WSL still gets through.
     discovered = shutil.which("ssh")
     if discovered:
         candidates.append(discovered)
+    candidates.append("/mnt/c/Program Files/Git/usr/bin/ssh.exe")
 
     for candidate in candidates:
         if Path(candidate).is_file():
@@ -269,15 +329,7 @@ def resolve_storage(
 
 
 def ssh_capture(ssh_client: str, node: str, remote_command: str) -> str:
-    command = [
-        ssh_client,
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ConnectTimeout=15",
-        node,
-        remote_command,
-    ]
+    command = [*ssh_base(ssh_client, node), remote_command]
     return run(command, capture=True).stdout
 
 
@@ -305,12 +357,7 @@ def download_over_ssh(
         raise RuntimeError(f"Invalid remote SHA-256 for {remote_path}")
 
     command = [
-        ssh_client,
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ConnectTimeout=15",
-        node,
+        *ssh_base(ssh_client, node),
         f"sudo cat -- {shlex.quote(remote_path)}",
     ]
     print(f"+ {shlex.join(command[:-1])} 'sudo cat -- <staged archive>'", flush=True)
@@ -386,7 +433,7 @@ def export_target(
         if target["profile"] == "sqlite-better-sqlite3":
             run(
                 [
-                    "kubectl",
+                    *KUBECTL,
                     "-n",
                     namespace,
                     "cp",
@@ -410,7 +457,7 @@ def export_target(
                 )
                 run(
                     [
-                        "kubectl",
+                        *KUBECTL,
                         "-n",
                         namespace,
                         "exec",
@@ -427,7 +474,7 @@ def export_target(
 
         run(
             [
-                "kubectl",
+                *KUBECTL,
                 "-n",
                 namespace,
                 "exec",
@@ -483,7 +530,7 @@ def export_target(
     finally:
         run(
             [
-                "kubectl",
+                *KUBECTL,
                 "-n",
                 namespace,
                 "exec",
@@ -499,12 +546,7 @@ def export_target(
         )
         run(
             [
-                ssh_client,
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "ConnectTimeout=15",
-                node,
+                *ssh_base(ssh_client, node),
                 f"sudo rm -f -- {shlex.quote(host_stage_file)} "
                 f"{shlex.quote(host_stage_file + '.partial')}; "
                 f"sudo rmdir -- {shlex.quote(str(PurePosixPath(host_stage_file).parent))} "
@@ -523,7 +565,7 @@ def main() -> int:
     parser.add_argument(
         "--ssh-client",
         type=Path,
-        help="SSH executable; defaults to Git for Windows SSH when run from WSL",
+        help="SSH executable; defaults to WSL ssh, then Git for Windows ssh.exe",
     )
     parser.add_argument(
         "--target",
@@ -536,6 +578,8 @@ def main() -> int:
     config = json.loads(arguments.config.read_text(encoding="utf-8"))
     if config.get("version") != 1:
         raise ValueError("Unsupported backup registry version")
+
+    select_api_server()
 
     resolved_targets = validate_coverage(config)
     if arguments.target:

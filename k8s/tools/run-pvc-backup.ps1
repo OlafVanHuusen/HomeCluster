@@ -43,6 +43,36 @@ function ConvertTo-WslPath {
     return $converted.Trim()
 }
 
+# Windows toast, so a broken backup doesn't go unnoticed for days again
+# (2026-12-06 -> 12-16 every run failed silently). Never throws.
+function Send-BackupAlert {
+    param([Parameter(Mandatory)] [string] $Message)
+    try {
+        [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+        [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+        $text = [Security.SecurityElement]::Escape($Message)
+        $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+        $xml.LoadXml("<toast><visual><binding template='ToastGeneric'><text>Home cluster backup</text><text>$text</text></binding></visual></toast>")
+        $appId = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+        [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show(
+            [Windows.UI.Notifications.ToastNotification]::new($xml))
+    }
+    catch {
+        Write-Warning "Could not show the alert: $_"
+    }
+}
+
+# Newest log that recorded a successful run; catches runs that were killed
+# before they could report anything (window closed, shutdown).
+function Get-LastSuccessTime {
+    $success = Get-ChildItem -LiteralPath $logDirectory -Filter '*-home-cluster-backup.log' |
+        Sort-Object Name -Descending |
+        Where-Object { Select-String -LiteralPath $_.FullName -Pattern 'Backup completed successfully' -Quiet } |
+        Select-Object -First 1
+    if ($success) { return $success.LastWriteTime }
+    return $null
+}
+
 function Find-Restic {
     $command = Get-Command restic.exe -ErrorAction SilentlyContinue
     if ($command) {
@@ -62,9 +92,14 @@ function Find-Restic {
 New-Item -ItemType Directory -Force -Path $logDirectory | Out-Null
 $logName = '{0}-home-cluster-backup.log' -f (Get-Date -Format 'yyyyMMdd-HHmmss')
 $logFile = Join-Path $logDirectory $logName
+$lastSuccess = Get-LastSuccessTime
 Start-Transcript -Path $logFile
 
 try {
+    if ($lastSuccess -and $lastSuccess -lt (Get-Date).AddHours(-48)) {
+        Send-BackupAlert "No successful backup since $($lastSuccess.ToString('yyyy-MM-dd HH:mm')). Trying again now."
+    }
+
     foreach ($requiredPath in @($configFile, $exporterFile, $passwordFile, $repository)) {
         if (-not (Test-Path -LiteralPath $requiredPath)) {
             throw "Required path does not exist: $requiredPath"
@@ -111,6 +146,10 @@ try {
     }
 
     Write-Host "Backup completed successfully: $($archives.Count) PVC archives"
+}
+catch {
+    Send-BackupAlert "Backup FAILED: $($_.Exception.Message) - log: $logFile"
+    throw
 }
 finally {
     Remove-Item Env:\RESTIC_PASSWORD -ErrorAction SilentlyContinue
