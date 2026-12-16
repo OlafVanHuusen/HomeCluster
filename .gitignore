@@ -5,6 +5,10 @@ ansible/collections/
 .vault-pass*
 vault-pass*
 
+# Python
+__pycache__/
+*.pyc
+
 # Editors / OS
 .idea/
 .vscode/

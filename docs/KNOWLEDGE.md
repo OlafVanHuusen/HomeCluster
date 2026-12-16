@@ -114,7 +114,7 @@ in `/root/02-wifi.yaml.pre-wired`, its Wi-Fi watchdog timer is disabled.
 - ansible-core 2.22.0 + ansible-lint 26.11.0 via pipx. k3s-ansible also
   needs `netaddr` in the same venv (for `ansible.utils.ipwrap`):
   `pipx inject ansible-core netaddr` (not in the README setup steps yet).
-- Repo is used in place from `/mnt/c/Users/lclic/IdeaProjects/Remove Dev + general Home Server stuff/HomeNetworkStuff`
+- Repo is used in place from `/mnt/c/Users/lclic/IdeaProjects/Remove Dev + general Home Server stuff/HomeCluster`
   (needs the `metadata` mount option, else Ansible ignores `ansible.cfg`).
 - `kubectl` v1.37.2 in `~/.local/bin`, kubeconfig context **`home`** →
   `https://192.168.178.213:6443` (neonode3, since 2026-12-16; backup of the
@@ -138,14 +138,14 @@ in `/root/02-wifi.yaml.pre-wired`, its Wi-Fi watchdog timer is disabled.
 | `home-cluster` tunnel token | WSL `~/.secrets/cf-home-cluster-token` → k8s Secret `sites/cloudflared-token` (created by hand) |
 | Surface tunnel token | on the cloudflared command line on the Surface (visible in `ps`, to-do) |
 | GHCR pull login | claudedev's `~/.docker/config.json` on the Surface (30-day PAT; renewed 2026-11-18) → k8s Secret `sites/ghcr-pull` (created by hand; currently used by Wgenial) |
-| Restic repository password | Windows DPAPI file `%LOCALAPPDATA%\HomeClusterBackup\restic-password.dpapi`; decryptable only by this Windows user on this PC |
+| Restic repository password | Windows DPAPI file `%LOCALAPPDATA%\HomeClusterBackup\restic-password.dpapi`; decryptable only by this Windows user on this PC. Copy in the password manager (2026-12-17) |
 
 ### Web UIs and accounts
 
 - **Cloudflare dashboard** (Zero Trust → Networks → Tunnels): tunnel
   `home-cluster` (cluster) and the Surface's tunnel. Public hostnames
   (routes) and DNS CNAMEs are managed there by hand.
-- **GitHub:** `OlafVanHuusen/HomeNetworkStuff` (this repo, private),
+- **GitHub:** `OlafVanHuusen/HomeCluster` (this repo, private; named HomeNetworkStuff until 2026-12-17),
   `OlafVanHuusen/remoteClaudeCode` (agent pipeline). Images on GHCR
   (`ghcr.io/olafvanhuusen/...`; `sd-str8ts` and `moodswings` are public).
 - **CasaOS** on the Surface: `http://192.168.178.212` (has a web terminal).

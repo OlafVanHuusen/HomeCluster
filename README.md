@@ -1,4 +1,4 @@
-# HomeNetworkStuff
+# HomeCluster
 
 Config as code for the home k3s mini-cluster (neonode1, neonode2, Surface).
 
