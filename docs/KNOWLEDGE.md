@@ -1,7 +1,7 @@
 # Home cluster: knowledge file
 
 Everything needed to understand, access and operate the home k3s cluster and
-this repo. **State as of 2026-11-29.**
+this repo. **State as of 2026-12-02.**
 
 The roadmap, decisions and detailed history live in the plan file
 `../home-cluster-summary.md` (next to this repo, not in Git). This file is the
@@ -11,8 +11,14 @@ operator's handbook: what exists, how to reach it, how to run it.
 
 ## 1. Status at a glance
 
-- **k3s HA cluster** (v1.37.2+k3s1, embedded etcd) on 3 nodes: neonode1,
-  neonode2, surface. All three are control-plane + etcd voters, all on Wi-Fi.
+- **k3s HA cluster** (v1.37.2+k3s1, embedded etcd) on 4 nodes since
+  2026-12-16: **3 control-plane + etcd voters** neonode3 (first server / API
+  endpoint `.213`), neonode2, surface; **neonode1 = agent** (worker only).
+  neonode1/2/3 are wired; only the Surface is on Wi-Fi.
+- **Re-shuffle (decided 2026-12-05) done 2026-12-16:** neonode2 on a 128 GB
+  SATA SSD + Ethernet, back in etcd; neonode1 out of etcd → agent, moved to
+  Ethernet (`enp2s0`, same IP `.210`). Leftovers: Longhorn replica nodes,
+  kube-vip (§10 item 8).
 - **Live on the cluster:** `str8ts.clicque.de` (since 2026-11-25) and
   `moodswings.clicque.de` (since 2026-11-27), via the Cloudflare tunnel
   `home-cluster` (2 cloudflared pods). A full parallel copy of Wgenial is
@@ -42,18 +48,24 @@ operator's handbook: what exists, how to reach it, how to run it.
 
 ## 2. Hardware and network
 
-| | neonode1 | neonode2 | surface |
-|---|---|---|---|
-| Model | HP 255 G6 | Lenovo B50-70 | Surface Go 2 |
-| CPU / RAM | AMD A6-9220 2C / 8 GB | i3-4030U 2C4T / 8 GB | m3-8100Y 2C4T / 8 GB |
-| Disk | 1 TB HDD (fsync p99 78 ms) | 500 GB HDD (91 ms) | 128 GB NVMe (1.8 ms) |
-| OS / kernel | Ubuntu Server 26.04, 7.0.0-43 (-44 installed, not booted) | Ubuntu Server 26.04, 7.0.0-43 (GRUB-pinned; -44 installed) | Ubuntu Desktop 24.04.5 |
-| Wi-Fi chip / iface | Intel 3168 (`iwlwifi`) / `wlp3s0` | Realtek `rtl8723be` / `wlp9s0` | `wlp1s0` (NetworkManager) |
-| Ethernet | `enp2s0` (unused) | `enp8s0` (unused) | none |
-| IP (static) | 192.168.178.210 | 192.168.178.211 | 192.168.178.212 |
+| | neonode1 | neonode2 | surface | neonode3 |
+|---|---|---|---|---|
+| Model | HP 255 G6 | Lenovo B50-70 | Surface Go 2 | Fujitsu Futro S940n (fanless thin client) |
+| CPU / RAM | AMD A6-9220 2C / 8 GB | i3-4030U 2C4T / 8 GB | m3-8100Y 2C4T / 8 GB | Pentium Silver J5005 4C4T / 4 GB DDR4 (3.3 GiB visible; 1 of 2 slots free, BIOS max 8 GB) |
+| k3s role | agent (since 2026-12-16) | server + etcd | server + etcd | server + etcd, first server |
+| Disk | 1 TB HDD (fsync p99 78 ms) | KingSpec 128 GB SATA SSD since 2026-12-06 (3.3 ms) | 128 GB NVMe (1.8 ms) | 32 GB M.2 SATA SSD (5.3 ms) |
+| OS / kernel | Ubuntu Server 26.04, 7.0.0-44 | Ubuntu Server 26.04 (fresh 2026-12-06), 7.0.0-44 | Ubuntu Desktop 24.04.5 | Ubuntu Server 26.04, 7.0.0-44 |
+| Wi-Fi chip / iface | Intel 3168 (`iwlwifi`) / `wlp3s0` (unused since 2026-12-16) | Realtek `rtl8723be` / `wlp9s0` (unused) | `wlp1s0` (NetworkManager, **in use**) | none |
+| Ethernet | `enp2s0` (1 Gbit/s, **in use**) | `enp8s0` (**in use**) | none | `eno1` (RTL8111, 1 Gbit/s, **in use**) |
+| IP (static) | 192.168.178.210 | 192.168.178.211 | 192.168.178.212 | 192.168.178.213 |
+
+Wired nodes keep their static IP in `/etc/netplan/00-installer-config.yaml`
+(set by hand, `base_netplan_manage: false`); neonode1's old Wi-Fi netplan is
+in `/root/02-wifi.yaml.pre-wired`, its Wi-Fi watchdog timer is disabled.
+| Location | | | | at the LAN switch in the uninsulated roof space |
 
 - **Router:** FRITZ!Box 7430, `192.168.178.1` (gateway + DNS), DHCP pool
-  `.20–.150`. Reserved: nodes `.210–.212`, VIPs `.220–.229` (kube-vip later).
+  `.20–.150`. Reserved: nodes `.210–.213`, VIPs `.220–.229` (kube-vip later).
 - **Extender:** TP-Link "HomeWiFi_EXT" (BSSID `xx:xx:xx:xx:xx:xx`) does
   MAC-NAT: the LAN sees its clients as `xx:xx:xx:xx:xx:xx` → DHCP
   reservations don't work → static IPs on the machines. Every node knows both
@@ -62,8 +74,12 @@ operator's handbook: what exists, how to reach it, how to run it.
 - **Power meters:** Shelly Plug M Gen3 plugs (HTTP RPC, no auth:
   `http://<ip>/rpc/Switch.GetStatus?id=0` → `apower`). Their IPs changed with
   the router swap (were `.5`/`.6`), new ones not found yet.
-- **Boot stick** (USB): `w.sh` (Wi-Fi diagnosis → `wifi-log.txt`) and
-  `wifi.sh` (interactive netplan Wi-Fi setup) for a node without network.
+- **Boot stick** (USB, Ubuntu Server 26.04 installer written by Rufus as
+  FAT32): `w.sh` (Wi-Fi diagnosis → `wifi-log.txt`) and `wifi.sh`
+  (interactive netplan Wi-Fi setup) for a node without network. Since
+  2026-12-02 also **memtest86+ 9.00** (`boot/memtest86plus-x64`, two extra
+  GRUB menu entries; UEFI needs Secure Boot off; original menu in
+  `boot/grub/grub.cfg.bak`).
 - Wi-Fi power saving is off on neonode1/2 and on (default) on the Surface.
 - The laptop batteries act as a UPS. neonode2 is capped at ~60 %
   (`Long_Life`); neonode1 has no charge limit.
@@ -81,6 +97,7 @@ operator's handbook: what exists, how to reach it, how to run it.
 | Alias | User | Notes |
 |---|---|---|
 | `neonode1`, `neonode2` | `neo` | key `~/.ssh/id_ed25519`, NOPASSWD sudo, key-only login |
+| `neonode3` | `neo` | same key + NOPASSWD sudo; password SSH login still on until the base role runs |
 | `surface` | `neo` | same key; password login still allowed |
 | `surface-dev` | `claudedev` | key `id_ed25519_surface_dev`; runs the agent pipeline (docker group, no sudo) |
 
@@ -100,11 +117,15 @@ operator's handbook: what exists, how to reach it, how to run it.
 - Repo is used in place from `/mnt/c/Users/lclic/IdeaProjects/Remove Dev + general Home Server stuff/HomeNetworkStuff`
   (needs the `metadata` mount option, else Ansible ignores `ansible.cfg`).
 - `kubectl` v1.37.2 in `~/.local/bin`, kubeconfig context **`home`** →
-  `https://192.168.178.210:6443`. If neonode1 is down:
-  `kubectl --server https://192.168.178.211:6443 ...`.
+  `https://192.168.178.213:6443` (neonode3, since 2026-12-16; backup of the
+  old config `~/.kube/config.bak-2026-12-16`). If neonode3 is down:
+  `kubectl --server https://192.168.178.211:6443 ...` (or `.212`).
 - On the nodes themselves: `sudo kubectl` (k3s config is 0600).
-- SSH from inside WSL is unreliable; for quick checks use Git Bash
-  `ssh neonode1`. Multi-step kubectl jobs: write a script and run it with
+- SSH from WSL (no aliases): `ssh -o HostKeyAlias=<node> neo@<ip>`; the
+  known_hosts entries are keyed by inventory name. **When the PC's university
+  VPN is on, Windows ssh (Git Bash/PowerShell) can't reach the LAN
+  ("connect: Permission denied") but WSL can** (2026-12-16). Without VPN Git
+  Bash `ssh neonode1` works too. Multi-step kubectl jobs: write a script and run it with
   `wsl -d Ubuntu-26.04 -- bash -l /mnt/c/.../script.sh` (nested quoting
   through PowerShell → wsl → bash breaks easily).
 
@@ -166,12 +187,14 @@ Run everything from `ansible/` in WSL. Before a real run:
 
 ### Inventory groups
 
-- `cluster`: all 3 nodes (sanity play).
-- `base`: neonode1, neonode2 only. The Surface isn't managed by the base role
-  (production host, different setup); its host_vars describe its current
+- `cluster`: all 4 nodes (sanity play).
+- `base`: neonode1, neonode2, neonode3. The Surface isn't managed by the base
+  role (production host, different setup); its host_vars describe its current
   state so it could join later without changes.
-- `k3s_server`: all 3. **Order matters:** the first host (neonode1)
-  bootstrapped etcd.
+- `k3s_cluster` (vars: version, token, `api_endpoint`) with children
+  `k3s_server` = neonode3, neonode2, surface and `k3s_agent` = neonode1.
+  **Order matters:** the first server's IP is the join address + kubectl
+  endpoint (neonode3 since 2026-12-16; neonode1 originally bootstrapped etcd).
 
 ### `site.yml` + base role
 
@@ -202,7 +225,8 @@ Uses the `k3s.orchestration` collection (k3s-io/k3s-ansible, pinned commit).
 time (`serial: 1`, waits for etcd voter status).
 
 ```bash
-ansible-playbook k3s.yml                    # all servers (rolling)
+ansible-playbook k3s.yml                    # all servers (rolling), then agents
+ansible-playbook k3s.yml --limit neonode1   # one node (server or agent)
 ansible-playbook k3s.yml --tags apparmor    # only the AppArmor fix (no restart)
 ansible-playbook k3s.yml --tags addons      # only CoreDNS → 2 replicas
 ```
@@ -210,8 +234,25 @@ ansible-playbook k3s.yml --tags addons      # only CoreDNS → 2 replicas
 k3s config (`group_vars/k3s_server.yml`): node-ip + flannel-iface pinned,
 traefik + servicelb disabled (CasaOS holds :80; traffic comes via
 cloudflared), etcd heartbeat 500 ms / election 5000 ms (Wi-Fi + HDD),
-`config.yaml` mode 0600. Upstream bug: `--tags kubeconfig` doesn't fetch the
-kubeconfig.
+`config.yaml` mode 0600. Agents (`group_vars/k3s_agent.yml`): node-ip +
+flannel-iface only. Upstream bug: `--tags kubeconfig` doesn't fetch the
+kubeconfig. Joining a server: etcd adds it as a learner first; the first k3s
+start can fail with `member count is unequal` (race), systemd restarts it and
+it gets promoted — re-run the play afterwards so it finishes cleanly (seen
+with neonode2 2026-12-16).
+
+### `netcheck.yml` (internet outage logger)
+
+Role `netcheck` → systemd service on **neonode3** (wired, so Wi-Fi can't fake
+outages; host-level, independent of k3s), live since 2026-12-03. Every 10 s:
+ping FRITZ!Box, FRITZ!Box UPnP status (DSL sync, PPP session + uptime, sync
+rates; needs "Statusinformationen über UPnP übertragen" on), TTL-2 ping to
+1.1.1.1 (= Telekom's BNG answers "TTL exceeded"; Telekom routers drop normal
+pings), pings to 1.1.1.1/8.8.8.8/9.9.9.9, DNS via router and direct. Each
+round → `lan` / `dsl_down` / `ppp_down` / `isp_down` / `upstream` /
+`router_dns` / `ok`. Logs only changes (+ PPP reconnects, DSL rate changes,
+mtr snapshot on Telekom-side outages) to `/var/log/netcheck/events.jsonl`.
+Caveat: `lan` also covers the switch/cable between neonode3 and the router.
 
 ---
 
@@ -225,8 +266,8 @@ kubeconfig.
 | `hello` | `whoami` ×3 (traefik/whoami) | learning app, `http://<any node>:30080` |
 | `sites` | `cloudflared` ×2 | tunnel `home-cluster`, `cloudflare/cloudflared:2026.11.2`, token from Secret `cloudflared-token`, liveness on `/ready` |
 | `sites` | `str8ts` ×2 | static nginx, image pinned by digest, Service `trafficDistribution: PreferSameNode`, `preStop` sleep 5 s |
-| `sites` | `moodswings` ×1 | node + socket.io, SQLite; local-path PVC `moodswings-data` (1 Gi) **on neonode2**; `Recreate`; runs as uid 1000 with `command: [node, server/index.js]` (skips the image's gosu entrypoint) |
-| `sites` | `wgenial` ×1 | parallel test copy; SvelteKit + SQLite; local-path PVC `wgenial-data` (1 Gi) **on neonode1**; `Recreate`; exact Surface image digest; private GHCR pull via manually-created Secret `ghcr-pull` |
+| `sites` | `moodswings` ×1 | node + socket.io, SQLite; local-path PVC `moodswings-data` (1 Gi) **on neonode3** (moved from neonode2 on 2026-12-02, ~2 min downtime, checksum `54b52500…` unchanged); `Recreate`; runs as uid 1000 with `command: [node, server/index.js]` (skips the image's gosu entrypoint) |
+| `sites` | `wgenial` ×1 | parallel test copy; SvelteKit + SQLite; local-path PVC `wgenial-data` (1 Gi) **on neonode3** (moved from neonode1 on 2026-12-05, 39 files, per-file md5 identical); `Recreate`; exact Surface image digest; private GHCR pull via manually-created Secret `ghcr-pull` |
 
 ### Traffic path
 
@@ -341,6 +382,11 @@ ssh neonode2 'sudo journalctl -k -b | grep -c "AP off"'
 
 # Wi-Fi watchdog log (neonode1)
 ssh neonode1 'journalctl -u wifi-watchdog --since today'
+
+# Internet outages: router vs Telekom (neonode3)
+ssh neonode3 'sudo netcheck report'       # last 7 days; `report 30` for 30
+ssh neonode3 'netcheck once'              # one probe right now
+ssh neonode3 'journalctl -u netcheck -f'  # live
 ```
 
 ### PC-based PVC backups (temporary phase 7a target)
@@ -360,6 +406,15 @@ ssh neonode1 'journalctl -u wifi-watchdog --since today'
   briefly copy the completed archive to a hidden directory on its PVC, stream
   it from the owning node over SSH, compare SHA-256, then remove all staging
   files. Bulk data does not use `kubectl cp`.
+- SSH uses WSL's own `ssh` first (VPN-proof), to the node's InternalIP as
+  `neo` with `HostKeyAlias=<node>`. kubectl: if the kubeconfig's API server
+  doesn't answer, the exporter falls back to the other voters
+  (`HOME_CLUSTER_API_SERVERS` overrides the list).
+- **Alerts:** a failed run shows a Windows toast; each run also warns if the
+  last successful run is older than 48 h. Background: every run failed
+  silently 2026-12-06 → 12-16 (kubeconfig pointed only at the powered-off
+  neonode1, then the VPN blocked Windows ssh); fixed 2026-12-16, snapshot
+  `38876603`.
 - The encrypted Restic repository is
   `D:\HomeServerBackups\home-cluster-restic`; current export staging is next
   to it. Retention is 7 daily, 7 weekly, 7 monthly and 7 yearly snapshots.
@@ -375,6 +430,41 @@ ssh neonode1 'journalctl -u wifi-watchdog --since today'
   can truncate an
   exec/cp stream when the remote process exits before buffered output drains.
   That is why the exporter uses SSH as the actual file-transfer protocol.
+
+### Longhorn pilot preparation
+
+- **Status 2026-12-02: paused mid-way, continue later.** Longhorn itself is
+  now installed via `k8s/longhorn/10-helmchart.yaml` (k3s HelmChart, committed
+  bcadc5a "initial longhorn stuff"); the `longhorn-system` pods run on the
+  nodes, but no volume uses it yet (Wgenial still on local-path). Its CSI
+  sidecars restart a lot (20–40× in ~2 days, seen 2026-12-02), most likely API
+  timeouts during neonode2's Wi-Fi drops; check this when resuming. Replica
+  disks only on nodes labelled for it (`createDefaultDiskLabeledNodes`). The
+  notes below are the preparation history. neonode3 (4 GB, 32 GB SSD) is not
+  meant as a replica disk; it only needs `longhorn.yml` prerequisites if
+  Longhorn volumes should be mountable there.
+- Before the install: host prerequisites for the V1 data engine
+  were applied to all three k3s nodes on 2026-11-29 with
+  `ansible-playbook longhorn.yml`. The `longhorn_prereqs` role installs
+  `open-iscsi`, `nfs-common` and `cryptsetup`, loads/persists `iscsi_tcp`, and
+  enables `iscsid`.
+- `multipathd` was active on neonode1/2 even though `multipath -ll` listed no
+  managed devices. The role disables it because it can claim Longhorn iSCSI
+  devices. All nodes passed the role's package/service/module verification.
+- Planned pilot: Longhorn 1.13.0, V1 engine, two replicas stored only on
+  neonode1 and neonode2. Do not use the Surface as a replica disk (only ~29 GiB
+  free and it still hosts production Docker). This is a learning setup: two
+  storage nodes, HDDs, Wi-Fi, and neonode1's two CPU cores are below Longhorn's
+  production recommendations.
+- `k8s/longhorn/00-namespace.yaml` was applied on 2026-11-29 because
+  `longhornctl check preflight` unexpectedly requires the `longhorn-system`
+  namespace to exist. The namespace is otherwise empty; Longhorn is still not
+  installed. The first official preflight passed package, `iscsid`,
+  `multipathd`, NFSv4 and CoreDNS checks on every node, but reported that the
+  `nfs` and `dm_crypt` kernel modules were not loaded anywhere. Both are now
+  loaded and persisted by the prerequisite role. The repeated official
+  preflight at 03:40 local time passed every check on all three nodes with only
+  `info` results and no `error` or warning section.
 
 - **After any Wi-Fi driver reload** (manual or watchdog):
   `sudo systemctl restart k3s` on that node. Unloading the driver deletes the
@@ -430,7 +520,8 @@ ssh neonode1 'journalctl -u wifi-watchdog --since today'
 5. **Pinned images:** cluster apps use image digests; the pipeline still
    deploys only to the Surface → app updates don't reach the cluster until
    the manifests are bumped or the pipeline targets the cluster.
-6. **API endpoint = neonode1 only** (kubeconfig + join address) until kube-vip.
+6. **API endpoint = one node only** (neonode3 since 2026-12-16; kubeconfig +
+   join address) until kube-vip. The backup exporter has its own fallback.
 7. Surface cloudflared token is visible in `ps`.
 
 ---
@@ -442,7 +533,8 @@ ssh neonode1 'journalctl -u wifi-watchdog --since today'
 2. Exercise the Wgenial parallel copy through its test hostname.
 3. Move only the stateless RPS frontend as the next practice migration; keep
    its backend, Docker sandboxes, and MySQL on the Surface.
-4. Pilot Longhorn with the disposable Wgenial copy now that automated off-node
+4. **Continue the Longhorn pilot** (installed, paused 2026-12-02, see §8
+   "Longhorn pilot preparation"). Pilot it with the disposable Wgenial copy now that automated off-node
    PVC backups exist. Do not block easy stateless moves on the rest of phase 7.
 5. Decide how apps get updated on the cluster (agent pipeline → k8s, or
    GitOps), then revisit `unstable-unicorns` after its rewrite. Full RPS arena
@@ -454,7 +546,11 @@ ssh neonode1 'journalctl -u wifi-watchdog --since today'
 7. Smaller to-dos: Surface cloudflared token → root-only file; Shelly plug
    IPs (`/rpc/Switch.GetStatus?id=0`); neonode1 BIOS charge limit; old Wi-Fi
    profiles on the Surface; SSH/Ansible hardening; later more nodes
-   (Futro S930 / S940n, ≥ 8 GB RAM + fio test before joining etcd).
+   (Futro S930, ≥ 8 GB RAM + fio test before joining etcd).
+8. **Node re-shuffle** (plan §11 "NEW ORDER", 2026-12-05): steps 1–4 done
+   2026-12-16 (kubeconfig/join address now neonode3). Left: revisit Longhorn
+   replica nodes (was neonode1/2 HDDs), kube-vip. Also: all high-restart pods
+   are on the Surface (not neonode2).
 
 ---
 
@@ -462,10 +558,14 @@ ssh neonode1 'journalctl -u wifi-watchdog --since today'
 
 ### Standing decisions
 
-- Cluster = neonode1, neonode2, Surface (3 etcd voters). Laptop C (Core 2 Duo)
-  dropped. More hardware later (plan §10).
+- etcd voters = neonode2, neonode3, Surface; neonode1 = agent (decided
+  2026-12-05, done 2026-12-16). Laptop C (Core 2 Duo) dropped. More hardware
+  later (plan §10).
 - etcd over Wi-Fi + HDD is accepted for practice; wired + SSD is the
-  production target. No purchases or cabling for now.
+  production target. First wired + SSD node = neonode3 (S940n, bought
+  2026-12). It tries etcd with its stock 4 GB RAM (decided 2026-12-02,
+  exception to the "≥ 8 GB before etcd" rule); otherwise it's used wherever
+  it fits.
 - The plan file (`../home-cluster-summary.md`) is the single source of truth
   for the roadmap; everything for the project lives in its folder.
 
