@@ -1,0 +1,19 @@
+[Unit]
+Description=Internet outage logger (router/LAN vs Telekom)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/bin/netcheck
+Restart=always
+RestartSec=10
+# Throwaway system user; /var/log/netcheck is created and owned for it.
+DynamicUser=yes
+LogsDirectory=netcheck
+# ping/mtr need raw ICMP sockets; DynamicUser blocks the binaries' own file caps.
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

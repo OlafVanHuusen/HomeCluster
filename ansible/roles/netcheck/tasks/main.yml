@@ -1,0 +1,40 @@
+---
+# Internet outage logger: tells FRITZ!Box/LAN problems apart from Telekom
+# problems. How it decides: see the header of files/netcheck.py.
+# Runs on the host (not in k3s), so it keeps logging even if the cluster breaks.
+#
+#   Live view:  journalctl -u netcheck -f
+#   Summary:    netcheck report        (last 7 days; `netcheck report 30`)
+#   One probe:  netcheck once
+
+- name: Install mtr (route snapshot when the internet is down)
+  ansible.builtin.apt:
+    name: mtr-tiny
+    state: present
+    cache_valid_time: 3600
+
+- name: Install the netcheck script
+  ansible.builtin.copy:
+    src: netcheck.py
+    dest: /usr/local/bin/netcheck
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart netcheck
+
+- name: Install the netcheck service
+  ansible.builtin.copy:
+    src: netcheck.service
+    dest: /etc/systemd/system/netcheck.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart netcheck
+
+- name: Enable and start netcheck
+  ansible.builtin.systemd_service:
+    name: netcheck.service
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: not ansible_check_mode

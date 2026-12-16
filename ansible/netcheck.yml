@@ -1,0 +1,12 @@
+# Internet outage logger (FRITZ!Box/LAN vs Telekom), see roles/netcheck.
+# Runs on neonode3 only: it's wired, so Wi-Fi drops can't fake an outage.
+#
+#   Preview: ansible-playbook netcheck.yml --check --diff
+#   Apply:   ansible-playbook netcheck.yml
+
+- name: Internet outage logger
+  hosts: neonode3
+  become: true
+  gather_facts: false
+  roles:
+    - role: netcheck
