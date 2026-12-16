@@ -1,0 +1,20 @@
+# Variables for the k3s.orchestration roles (k3s-io/k3s-ansible), shared by
+# servers and agents, see k3s.yml. Server-only: k3s_server.yml, agent-only:
+# k3s_agent.yml.
+
+# Releases: https://github.com/k3s-io/k3s/releases (stable channel 2026-11-23).
+k3s_version: v1.37.2+k3s1
+
+# The collection defaults to groups named "server"/"agent"; ours differ.
+server_group: k3s_server
+agent_group: k3s_agent
+
+# Shared secret nodes use to join. Lives encrypted in group_vars/all/vault.yml.
+token: "{{ vault_k3s_token }}"
+
+# Address joining nodes and kubectl use for the API: the first server's IP
+# (neonode3 since 2026-12-16). Later replace with a kube-vip VIP (.220) so it
+# survives that node dying.
+api_endpoint: "{{ hostvars[groups['k3s_server'][0]]['static_ip'] }}"
+# kubectl context name on the control node (WSL ~/.kube/config).
+cluster_context: home

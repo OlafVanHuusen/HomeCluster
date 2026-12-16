@@ -1,14 +1,14 @@
 # Lenovo B50-70, Ubuntu Server 26.04
+# Reinstalled 2026-12-06 on a KingSpec 128 GB SATA SSD, now wired (enp8s0).
 static_ip: 192.168.178.211
-# Set explicitly (not from facts) so a USB Wi-Fi dongle can't change it.
+# Interface k3s/flannel uses for node-to-node traffic (group_vars/k3s_server.yml).
+k3s_iface: enp8s0
+# The base role's netplan template is Wi-Fi only. neonode2's wired static IP
+# lives in /etc/netplan/00-installer-config.yaml (set by hand, like neonode3).
+base_netplan_manage: false
+# The rtl8723be card is still in the laptop but unused (Wi-Fi drops, see plan
+# §11). Kept so tasks that look at the Wi-Fi interface still find the name.
 wifi_iface: wlp9s0
+base_wifi_powersave_off: false    # Wi-Fi not used
 # ideapad_laptop: Long_Life caps the charge at ~60 % (battery health ~77 %).
 base_battery_charge_types: Long_Life
-# Controlled test started 2026-11-29: ACPI says ASPM is unsupported, but this
-# PCIe link and rtl8723be both had it enabled. Keep kernel 7.0.0-43 pinned.
-# Rollback after the test: restore this mapping to {} and run tag wifidriver.
-base_wifi_module_options:
-  rtl8723be: "aspm=0"
-# Explicitly retain the module name so removing the last option can reload it.
-base_wifi_module_reload_modules:
-  - rtl8723be

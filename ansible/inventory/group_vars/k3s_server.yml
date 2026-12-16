@@ -1,22 +1,8 @@
-# Variables for the k3s.orchestration roles (k3s-io/k3s-ansible), see k3s.yml.
+# Server-only variables for k3s.orchestration.k3s_server, see k3s.yml.
+# Shared k3s vars (version, token, api_endpoint): k3s_cluster.yml.
 
-# Releases: https://github.com/k3s-io/k3s/releases (stable channel 2026-11-23).
-k3s_version: v1.37.2+k3s1
-
-# The collection defaults to groups named "server"/"agent"; ours differ.
-server_group: k3s_server
-agent_group: k3s_agent
-
-# Shared secret nodes use to join. Lives encrypted in group_vars/all/vault.yml.
-token: "{{ vault_k3s_token }}"
 # config.yaml contains the token -> root-only (collection default is 0644).
 k3s_server_config_mode: "0600"
-
-# Address joining servers and kubectl use for the API: the first server's IP.
-# Later replace with a kube-vip VIP (.220) so it survives neonode1 dying.
-api_endpoint: "{{ hostvars[groups['k3s_server'][0]]['static_ip'] }}"
-# kubectl context name on the control node (WSL ~/.kube/config).
-cluster_context: home
 
 # Becomes /etc/rancher/k3s/config.yaml (merged with token/server/tls-san).
 # Jinja inside is resolved per host. Options: https://docs.k3s.io/cli/server
@@ -24,7 +10,8 @@ server_config_yaml: |
   # Pin the node IP + pod network interface: the Surface also has Docker
   # bridges, so auto-detection could pick the wrong one.
   node-ip: {{ static_ip }}
-  flannel-iface: {{ wifi_iface }}
+  # Wired nodes set k3s_iface in host_vars; the laptops use their Wi-Fi.
+  flannel-iface: {{ k3s_iface if k3s_iface is defined else wifi_iface }}
   # No bundled ingress/LB for now: CasaOS holds :80 on the Surface, and
   # public traffic goes through cloudflared pods anyway.
   disable:

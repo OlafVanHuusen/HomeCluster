@@ -1,7 +1,17 @@
 # HP 255 G6, Ubuntu Server 26.04
+# k3s agent (no etcd) and wired.
 static_ip: 192.168.178.210
-# Set explicitly (not from facts) so a USB Wi-Fi dongle can't change it.
+# Interface k3s/flannel uses for node-to-node traffic (group_vars/k3s_agent.yml).
+k3s_iface: enp2s0
+# The base role's netplan template is Wi-Fi only. neonode1's wired static IP
+# lives in /etc/netplan/00-installer-config.yaml (set by hand, like neonode2/3);
+# the old Wi-Fi netplan is in /root/02-wifi.yaml.pre-wired.
+base_netplan_manage: false
+# The Intel 3168 card is still in the laptop but unused. Kept so tasks that
+# look at the Wi-Fi interface still find the name.
 wifi_iface: wlp3s0
-# Intel 3168 firmware crashed 2026-11-25 and the link stayed dead.
-base_wifi_watchdog: true
-base_wifi_watchdog_modules: [iwlmvm, iwlwifi]
+base_wifi_powersave_off: false    # Wi-Fi not used
+# The Wi-Fi watchdog (firmware crash 2026-11-25) is off since the move to
+# Ethernet; base_wifi_watchdog: false doesn't remove it, so it was disabled by
+# hand: systemctl disable --now wifi-watchdog.timer
+base_wifi_watchdog: false

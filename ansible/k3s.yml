@@ -6,11 +6,12 @@
 # serial: 1 restarts them one at a time and waits until each is an etcd
 # voter again, so etcd never loses quorum.
 #
-#   First server only:  ansible-playbook k3s.yml --limit neonode1
-#   All servers:        ansible-playbook k3s.yml
+#   First server only:  ansible-playbook k3s.yml --limit neonode3
+#   One node:           ansible-playbook k3s.yml --limit <node>
+#   Everything:         ansible-playbook k3s.yml
 
 - name: K3s prerequisites (forwarding sysctls, firewall if active)
-  hosts: k3s_server
+  hosts: k3s_cluster
   become: true
   roles:
     - role: k3s.orchestration.prereq
@@ -21,7 +22,7 @@
 # Safe to run alone (doesn't restart k3s):
 #   ansible-playbook k3s.yml --tags apparmor
 - name: K3s AppArmor fix (remove once k3s ships containerd with the fix)
-  hosts: k3s_server
+  hosts: k3s_cluster
   become: true
   gather_facts: false
   tags: [apparmor]
@@ -36,6 +37,17 @@
   serial: 1
   roles:
     - role: k3s.orchestration.k3s_server
+
+# Agents (workers, no etcd) join through api_endpoint after the servers.
+# Restarts k3s-agent on every run (collection behaviour); one at a time.
+#   Only agents:  ansible-playbook k3s.yml --limit k3s_agent
+- name: K3s agents, one at a time
+  hosts: k3s_agent
+  become: true
+  gather_facts: false
+  serial: 1
+  roles:
+    - role: k3s.orchestration.k3s_agent
 
 # Tweaks to the add-ons k3s ships. Runs once, on any healthy server.
 #   Only this play:  ansible-playbook k3s.yml --tags addons

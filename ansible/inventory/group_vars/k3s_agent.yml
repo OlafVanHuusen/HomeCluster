@@ -1,0 +1,6 @@
+# Agent-only variables for k3s.orchestration.k3s_agent, see k3s.yml.
+# Becomes /etc/rancher/k3s/config.yaml. Options: https://docs.k3s.io/cli/agent
+agent_config_yaml: |
+  # Same pinning as the servers (group_vars/k3s_server.yml).
+  node-ip: {{ static_ip }}
+  flannel-iface: {{ k3s_iface if k3s_iface is defined else wifi_iface }}
