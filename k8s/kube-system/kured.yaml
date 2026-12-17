@@ -1,0 +1,27 @@
+# kured: reboots a node when it needs it (kernel/libc updates), one at a time.
+# Needs kured-guard-rbac.yaml + ansible/kured.yml first (the guard script).
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: kured
+  namespace: kube-system
+spec:
+  repo: https://kubereboot.github.io/charts
+  chart: kured
+  version: 6.1.0
+  targetNamespace: kube-system
+  valuesContent: |-
+    configuration:
+      useRebootSentinelHostPath: false
+      rebootSentinelCommand: /usr/local/sbin/kured-guard
+      period: 10m
+      startTime: "00:00"
+      endTime: "23:59"
+      timeZone: Europe/Berlin
+      lockReleaseDelay: 10m
+      drainTimeout: 10m
+      annotateNodes: true
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi

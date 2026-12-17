@@ -1,0 +1,75 @@
+---
+# Guard script kured runs before every reboot (files/kured-guard), plus its
+# read-only kubeconfig. Token comes from k8s/kube-system/kured-guard-rbac.yaml.
+
+- name: Read the kured-guard ServiceAccount token
+  ansible.builtin.command: >-
+    k3s kubectl -n kube-system get secret kured-guard-token
+    -o jsonpath={.data.token}
+  delegate_to: "{{ groups['k3s_server'][0] }}"
+  run_once: true
+  register: kured_guard_token_b64
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Check the token exists
+  ansible.builtin.assert:
+    that:
+      - kured_guard_token_b64.rc == 0
+      - kured_guard_token_b64.stdout | length > 0
+    fail_msg: "Secret kube-system/kured-guard-token missing: apply k8s/kube-system/kured-guard-rbac.yaml first."
+    quiet: true
+  run_once: true
+
+- name: Create /etc/kured-guard
+  ansible.builtin.file:
+    path: /etc/kured-guard
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Write the guard kubeconfig
+  ansible.builtin.template:
+    src: kubeconfig.j2
+    dest: /etc/kured-guard/kubeconfig
+    owner: root
+    group: root
+    mode: "0600"
+  vars:
+    kured_guard_token: "{{ kured_guard_token_b64.stdout | b64decode }}"
+  no_log: true
+  diff: false
+
+- name: Write the guard config (voter list)
+  ansible.builtin.template:
+    src: guard.conf.j2
+    dest: /etc/kured-guard/guard.conf
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the guard script
+  ansible.builtin.copy:
+    src: kured-guard
+    dest: /usr/local/sbin/kured-guard
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Set the reboot hold
+  ansible.builtin.copy:
+    content: "{{ kured_guard_hold_reason }}\n"
+    dest: /etc/kured-guard/hold
+    owner: root
+    group: root
+    mode: "0644"
+  when: kured_guard_hold | bool
+
+- name: Clear the reboot hold
+  ansible.builtin.file:
+    path: /etc/kured-guard/hold
+    state: absent
+  when: not kured_guard_hold | bool

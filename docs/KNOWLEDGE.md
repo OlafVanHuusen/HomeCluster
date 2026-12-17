@@ -422,6 +422,45 @@ E='sudo etcdctl --cacert=/var/lib/rancher/k3s/server/tls/etcd/server-ca.crt
 7. **Sites:** `curl -sI https://{str8ts,moodswings,wgenial-k8s}.clicque.de`
    → 200/200/303.
 
+### Automatic reboots (kured)
+
+`unattended-upgrades` installs patches daily but never reboots. kured
+(`k8s/kube-system/kured.yaml`, chart 6.1.0 = kured 1.23.0) reboots nodes that
+have `/var/run/reboot-required`, one at a time:
+
+1. Every 10 min (inside the time window) each node's kured pod runs
+   `/usr/local/sbin/kured-guard` on the host. Exit 0 only if a reboot is
+   pending, there's no hold file, every node is Ready and uncordoned, all 3
+   voters' API servers report `[+]etcd-readiness ok` (that voter's own etcd
+   member), and every PDB allows ≥ 1 disruption.
+2. Takes the cluster-wide lock (annotation `weave.works/kured-node-lock` on
+   DaemonSet `kube-system/kured`). Only one holder → one node at a time.
+3. Drains (10 min timeout; on failure: uncordon, release, retry later),
+   reboots.
+4. After boot its kured pod uncordons the node, holds the lock 10 more
+   minutes (etcd settles), then releases it. A node that never comes back
+   keeps the lock forever (no TTL) → no further reboots until a human looks.
+
+Guard files come from `ansible/kured.yml` (role `kured_guard`): script,
+`/etc/kured-guard/{kubeconfig,guard.conf,hold}`. Its token belongs to
+ServiceAccount `kube-system/kured-guard` (`kured-guard-rbac.yaml`: read nodes
++ PDBs, `/readyz` only).
+
+```bash
+ssh <node> 'journalctl -t kured-guard --since -1h'   # why it did/didn't reboot
+kubectl -n kube-system logs ds/kured --all-pods --since=1h
+kubectl -n kube-system get ds kured -o jsonpath='{.metadata.annotations}'  # lock holder
+ssh <node> 'sudo /usr/local/sbin/kured-guard; echo $?'                     # dry check
+
+# Pause all reboots (manual lock) / resume
+kubectl -n kube-system annotate ds kured weave.works/kured-node-lock='{"nodeID":"manual"}'
+kubectl -n kube-system annotate ds kured weave.works/kured-node-lock-
+```
+
+One host long-term: `kured_guard_hold: true` + reason in host_vars, run
+`kured.yml` (the Surface has one, see §9). A hand-made `/etc/kured-guard/hold`
+works too but the next `kured.yml` run removes it.
+
 ### PC-based PVC backups (temporary phase 7a target)
 
 - Windows Scheduled Task `HomeCluster-PVC-Backup` runs every day at 13:00
@@ -551,10 +590,12 @@ E='sudo etcdctl --cacert=/var/lib/rancher/k3s/server/tls/etcd/server-ca.crt
 2. **Ubuntu 26.04 AppArmor bug** (kernel ≥ 7.0.0-42): processes in one
    container can't signal each other (gosu hangs). Fixed in containerd 2.3.8
    (PR #14590), shipped with k3s v1.37.4; our workaround role
-   `k3s_apparmor_fix` was removed 2026-12-17. Leftover until each node's next
-   reboot: our profile file `/etc/apparmor.d/k3s-cri-containerd` (same fix,
-   harmless). Delete it right before the reboot; afterwards containerd loads
-   its own profile.
+   `k3s_apparmor_fix` was removed 2026-12-17; its profile file
+   `/etc/apparmor.d/k3s-cri-containerd` was deleted on all nodes the same day
+   (the loaded copy stays until each reboot, then containerd loads its own).
+   **Surface Docker is still exposed:** Docker 29.8.1 ships containerd 2.3.5,
+   the Surface runs kernel 7.0.0-31 with -44 pending → kured hold on the
+   Surface until Docker is checked/updated.
 3. **etcd on HDD + Wi-Fi** is practice only. Production target: wired + SSD.
 4. **PC PVC backups are operational but temporary.** Automated,
    application-consistent backups of both current PVCs started 2026-11-29;

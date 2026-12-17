@@ -1,0 +1,3 @@
+# {{ ansible_managed }}
+# etcd voters (k3s_server group); each must answer /readyz with etcd ready.
+VOTERS="{{ groups['k3s_server'] | map('extract', hostvars, 'static_ip') | join(' ') }}"

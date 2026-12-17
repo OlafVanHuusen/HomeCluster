@@ -12,3 +12,8 @@ base_time_service: timesyncd      # not chrony -> no onoffline timer
 wifi_iface: wlp1s0
 k3s_system_reserved_memory: 3Gi
 base_netplan_manage: false        # NetworkManager profiles, not netplan
+# Docker prod apps: Docker's containerd is 2.3.5 (no AppArmor fix) and the
+# pending kernel 7.0.0-44 has the bug -> gosu containers could hang after a
+# reboot. Lift once Docker is verified/updated or the apps have moved.
+kured_guard_hold: true
+kured_guard_hold_reason: "Docker containerd 2.3.5 vs kernel >=7.0.0-42 AppArmor bug (see host_vars/surface.yml)"

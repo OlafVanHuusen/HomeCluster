@@ -1,0 +1,45 @@
+#!/bin/sh
+# kured's reboot-sentinel-command (runs as root in the host mount namespace).
+# Exit 0 = this node needs a reboot AND the cluster can lose it right now.
+# Exit 1 = no reboot now.
+set -u
+conf=/etc/kured-guard
+
+block() {
+    logger -t kured-guard "reboot pending but blocked: $*"
+    exit 1
+}
+
+[ -f /var/run/reboot-required ] || exit 1
+[ -f "$conf/hold" ] && block "hold file $conf/hold ($(head -c 200 "$conf/hold"))"
+
+. "$conf/guard.conf"
+
+k() {
+    timeout 30 /usr/local/bin/k3s kubectl --kubeconfig "$conf/kubeconfig" \
+        --request-timeout=20s "$@"
+}
+
+nodes=$(k get nodes -o jsonpath='{range .items[*]}{.metadata.name} {.spec.unschedulable} {.status.conditions[?(@.type=="Ready")].status}{"\n"}{end}') ||
+    block "API server not reachable"
+bad=$(echo "$nodes" | awk 'NF != 2 || $2 != "True" { print $1 }' | tr '\n' ' ')
+[ -z "$bad" ] || block "node(s) not Ready or cordoned: $bad"
+
+voters=$(k get nodes -l node-role.kubernetes.io/etcd=true -o name | wc -l)
+expected=$(echo $VOTERS | wc -w)
+[ "$voters" -eq "$expected" ] || block "$voters etcd nodes, expected $expected"
+
+for ip in $VOTERS; do
+    out=$(k --server "https://$ip:6443" get --raw '/readyz?verbose' 2>&1) ||
+        block "voter $ip API not ready"
+    echo "$out" | grep -q '^\[+\]etcd-readiness ok' ||
+        block "voter $ip etcd member not ready"
+done
+
+pdbs=$(k get pdb -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name} {.status.disruptionsAllowed}{"\n"}{end}') ||
+    block "could not list PDBs"
+bad=$(echo "$pdbs" | awk 'NF == 2 && $2 < 1 { print $1 }' | tr '\n' ' ')
+[ -z "$bad" ] || block "PDB(s) allow no disruption: $bad"
+
+logger -t kured-guard "reboot pending, all checks passed"
+exit 0
