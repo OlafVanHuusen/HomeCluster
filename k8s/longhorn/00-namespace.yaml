@@ -1,3 +1,5 @@
+# NOT APPLIED since 2026-12-17 (Longhorn uninstalled, see 10-helmchart.yaml).
+#
 # Longhorn's controllers, CSI components, and storage custom resources live in
 # this namespace. Creating it alone installs no Longhorn software and creates
 # no volumes; the official preflight checker requires it to exist.
