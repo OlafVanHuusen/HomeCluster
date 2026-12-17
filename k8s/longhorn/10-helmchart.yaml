@@ -1,3 +1,7 @@
+# NOT APPLIED: Longhorn was uninstalled on 2026-12-17 (pilot paused, no
+# volumes; it cost 34 pods / ~640 MiB and its PDBs blocked drains). Kept as the
+# starting point for resuming the pilot: apply 00-namespace.yaml + this file,
+# then label the replica nodes and check their disk objects.
 # Install Longhorn 1.13.0 through k3s's built-in Helm controller. The chart is
 # pinned to the immutable official GitHub release archive instead of following
 # a moving repository version. This installs Longhorn itself but creates no
@@ -5,8 +9,9 @@
 #
 # Replica disks are created only on nodes carrying this label:
 #   node.longhorn.io/create-default-disk=true
-# Currently that means neonode1 and neonode2; do not label the Surface while it
-# remains a production Docker host with limited free disk space.
+# Was neonode1 and neonode2 (laptop HDDs) before the 2026-12 reshuffle; pick
+# again when resuming. Do not label the Surface while it remains a production
+# Docker host with limited free disk space, nor neonode3 (32 GB disk).
 apiVersion: helm.cattle.io/v1
 kind: HelmChart
 metadata:
