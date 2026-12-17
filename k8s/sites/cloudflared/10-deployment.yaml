@@ -24,7 +24,7 @@ spec:
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
+          whenUnsatisfiable: DoNotSchedule
           labelSelector:
             matchLabels:
               app: cloudflared
@@ -54,14 +54,21 @@ spec:
             limits:
               memory: 128Mi
           # /ready answers 200 only while at least one connection to
-          # Cloudflare's edge is up -> restart the pod if it loses them all.
+          # Cloudflare's edge is up.
+          # Ready = connected. A rollout waits for the new pod to connect
+          # before stopping an old one, and the PDB counts only connected pods.
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: metrics
+            periodSeconds: 10
+            failureThreshold: 3
           livenessProbe:
             httpGet:
               path: /ready
               port: metrics
-            initialDelaySeconds: 10
-            periodSeconds: 10
-            failureThreshold: 3
+            periodSeconds: 30
+            failureThreshold: 20
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

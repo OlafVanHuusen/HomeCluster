@@ -19,12 +19,12 @@ spec:
     spec:
       # Public GHCR package -> no imagePullSecrets needed. (Private sd-* images
       # will need `imagePullSecrets: [{name: ghcr-pull}]`.)
-      # Spread the replicas over nodes. "ScheduleAnyway" = a preference, not a
-      # rule: if only one node is up, both pods may still land there.
+      # Spread the replicas over nodes. "DoNotSchedule" = a hard rule: never
+      # both on one node; if only one node is up, the second pod stays Pending.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
-          whenUnsatisfiable: ScheduleAnyway
+          whenUnsatisfiable: DoNotSchedule
           labelSelector:
             matchLabels:
               app: str8ts
@@ -55,10 +55,6 @@ spec:
               port: http
             periodSeconds: 20
             failureThreshold: 3
-          # Lesson from the whoami drain test: on shutdown the pod is removed
-          # from the Service at the same moment it gets SIGTERM, and the
-          # endpoint update takes a moment to reach every node. Waiting 5 s
-          # before nginx stops lets in-flight/late requests still succeed.
           lifecycle:
             preStop:
               sleep:

@@ -1,0 +1,11 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: str8ts
+  namespace: sites
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: str8ts
+  unhealthyPodEvictionPolicy: AlwaysAllow

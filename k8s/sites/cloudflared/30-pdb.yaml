@@ -1,0 +1,11 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: cloudflared
+  namespace: sites
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: cloudflared
+  unhealthyPodEvictionPolicy: AlwaysAllow
