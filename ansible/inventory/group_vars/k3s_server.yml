@@ -22,3 +22,5 @@ server_config_yaml: |
   etcd-arg:
     - heartbeat-interval=500
     - election-timeout=5000
+  # Reservations + eviction limits, see k3s_cluster.yml.
+  kubelet-arg: {{ k3s_kubelet_args | to_json }}

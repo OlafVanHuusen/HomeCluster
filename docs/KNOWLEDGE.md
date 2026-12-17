@@ -162,14 +162,13 @@ ansible/
   ansible.cfg             inventory, roles, vault password file
   requirements.yml        pinned collections (k3s-ansible pinned to a commit)
   site.yml                play 1: read-only sanity check; play 2: base role
-  k3s.yml                 k3s cluster (prereq, AppArmor fix, servers, add-ons)
+  k3s.yml                 k3s cluster (prereq, servers, agents, add-ons)
   inventory/
     hosts.yml             groups: cluster, base (neonode1/2), k3s_server
     group_vars/all/       LAN, SSIDs, connection; vault.yml (encrypted)
     group_vars/k3s_server.yml   k3s version + config.yaml
     host_vars/<host>.yml  static IP, Wi-Fi iface, per-host switches
   roles/base/             base OS setup (one tasks file per topic)
-  roles/k3s_apparmor_fix/ TEMPORARY Ubuntu 26.04 AppArmor workaround
 k8s/
   hello/                  learning app: whoami ×3, NodePort :30080
   sites/                  ns "sites": public websites + cloudflared
@@ -227,7 +226,6 @@ time (`serial: 1`, waits for etcd voter status).
 ```bash
 ansible-playbook k3s.yml                    # all servers (rolling), then agents
 ansible-playbook k3s.yml --limit neonode1   # one node (server or agent)
-ansible-playbook k3s.yml --tags apparmor    # only the AppArmor fix (no restart)
 ansible-playbook k3s.yml --tags addons      # only CoreDNS → 2 replicas
 ```
 
@@ -475,8 +473,7 @@ ssh neonode3 'journalctl -u netcheck -f'  # live
   `systemd-run --on-active=2 ...`, SSH to the new IP, then
   `systemctl stop netrollback.timer`. Netplan backups on the laptops:
   `/root/02-wifi.yaml.*.bak`.
-- **k3s upgrade:** bump `k3s_version`, run `k3s.yml`; check the release
-  notes' containerd version (AppArmor fix, §9.2).
+- **k3s upgrade:** bump `k3s_version`, run `k3s.yml`.
 
 ---
 
@@ -503,10 +500,12 @@ ssh neonode3 'journalctl -u netcheck -f'  # live
    then observe 24–48 h and run one bounded SSH transfer. Permanent reliability
    fix for an etcd voter is Ethernet or a better-supported adapter.
 2. **Ubuntu 26.04 AppArmor bug** (kernel ≥ 7.0.0-42): processes in one
-   container can't signal each other (gosu hangs). Temporary role
-   `k3s_apparmor_fix` installs a fixed profile. Remove once k3s ships a
-   containerd with PR #14487 (probably ≥ 2.3.8; k3s v1.37.2 has 2.3.7).
-   Removal steps are at the top of `roles/k3s_apparmor_fix/tasks/main.yml`.
+   container can't signal each other (gosu hangs). Fixed in containerd 2.3.8
+   (PR #14590), shipped with k3s v1.37.4; our workaround role
+   `k3s_apparmor_fix` was removed 2026-12-17. Leftover until each node's next
+   reboot: our profile file `/etc/apparmor.d/k3s-cri-containerd` (same fix,
+   harmless). Delete it right before the reboot; afterwards containerd loads
+   its own profile.
 3. **etcd on HDD + Wi-Fi** is practice only. Production target: wired + SSD.
 4. **PC PVC backups are operational but temporary.** Automated,
    application-consistent backups of both current PVCs started 2026-11-29;

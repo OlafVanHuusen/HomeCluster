@@ -10,4 +10,5 @@ base_lid_ignore: false            # no lid config
 base_wifi_powersave_off: false    # NetworkManager default (powersave on)
 base_time_service: timesyncd      # not chrony -> no onoffline timer
 wifi_iface: wlp1s0
+k3s_system_reserved_memory: 3Gi
 base_netplan_manage: false        # NetworkManager profiles, not netplan

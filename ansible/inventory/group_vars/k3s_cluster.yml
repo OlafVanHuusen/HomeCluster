@@ -2,8 +2,8 @@
 # servers and agents, see k3s.yml. Server-only: k3s_server.yml, agent-only:
 # k3s_agent.yml.
 
-# Releases: https://github.com/k3s-io/k3s/releases (stable channel 2026-11-23).
-k3s_version: v1.37.2+k3s1
+# Releases: https://github.com/k3s-io/k3s/releases
+k3s_version: v1.37.4+k3s1
 
 # The collection defaults to groups named "server"/"agent"; ours differ.
 server_group: k3s_server
@@ -18,3 +18,8 @@ token: "{{ vault_k3s_token }}"
 api_endpoint: "{{ hostvars[groups['k3s_server'][0]]['static_ip'] }}"
 # kubectl context name on the control node (WSL ~/.kube/config).
 cluster_context: home
+
+k3s_system_reserved_memory: 1Gi
+k3s_kubelet_args:
+  - "system-reserved=cpu=250m,memory={{ k3s_system_reserved_memory }}"
+  - "eviction-hard=memory.available<200Mi,nodefs.available<10%,imagefs.available<10%"

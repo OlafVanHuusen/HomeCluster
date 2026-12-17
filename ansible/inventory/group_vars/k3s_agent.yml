@@ -4,3 +4,5 @@ agent_config_yaml: |
   # Same pinning as the servers (group_vars/k3s_server.yml).
   node-ip: {{ static_ip }}
   flannel-iface: {{ k3s_iface if k3s_iface is defined else wifi_iface }}
+  # Reservations + eviction limits, see k3s_cluster.yml.
+  kubelet-arg: {{ k3s_kubelet_args | to_json }}

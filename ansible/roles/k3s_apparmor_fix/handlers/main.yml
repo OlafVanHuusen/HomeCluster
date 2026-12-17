@@ -1,4 +1,0 @@
-# -r = replace the already loaded profile of the same name (containerd's).
-- name: Load the fixed container profile
-  ansible.builtin.command: apparmor_parser --replace --skip-cache /etc/apparmor.d/k3s-cri-containerd
-  changed_when: true
