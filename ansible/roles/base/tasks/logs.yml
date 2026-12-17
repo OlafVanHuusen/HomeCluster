@@ -1,0 +1,22 @@
+- name: Remove rsyslog (purge also drops its logrotate rule)
+  ansible.builtin.apt:
+    name: rsyslog
+    state: absent
+    purge: true
+
+- name: Drop-in directory for journald
+  ansible.builtin.file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Journal size limits
+  ansible.builtin.template:
+    src: journald-limits.conf.j2
+    dest: /etc/systemd/journald.conf.d/10-limits.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart journald

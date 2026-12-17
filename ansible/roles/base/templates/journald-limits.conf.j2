@@ -1,0 +1,9 @@
+# {{ ansible_managed }}
+# Journal budget (base role, tag logs). Defaults would be 10 % of the disk.
+[Journal]
+# Never use more than this for the journal on disk.
+SystemMaxUse={{ base_journal_max_use }}
+# Always leave this much of the filesystem free.
+SystemKeepFree={{ base_journal_keep_free }}
+# Small files, so the oldest can be dropped bit by bit.
+SystemMaxFileSize={{ base_journal_max_file_size }}

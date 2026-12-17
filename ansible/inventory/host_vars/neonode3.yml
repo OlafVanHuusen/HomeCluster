@@ -9,3 +9,5 @@ k3s_iface: eno1
 base_netplan_manage: false
 base_wifi_powersave_off: false    # no Wi-Fi
 base_lid_ignore: false            # no lid
+# Only 27 GB root disk
+base_journal_max_use: 512M

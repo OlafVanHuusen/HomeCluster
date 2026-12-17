@@ -42,6 +42,10 @@
   ansible.builtin.import_tasks: battery.yml
   tags: [battery]
 
+- name: Log budget
+  ansible.builtin.import_tasks: logs.yml
+  tags: [logs]
+
 - name: Wi-Fi driver options
   ansible.builtin.import_tasks: wifidriver.yml
   tags: [wifidriver]

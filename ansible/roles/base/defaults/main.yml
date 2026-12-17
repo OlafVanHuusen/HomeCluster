@@ -27,6 +27,11 @@ base_wifi_module_options: {}
 # Modules to reload when the options file changes. This separate list is
 # needed when the final option is removed and the options mapping is empty.
 base_wifi_module_reload_modules: []
+# Log budget (tasks/logs.yml). Journal: hard cap, free space to keep, size of
+# one journal file. Small-disk hosts lower base_journal_max_use in host_vars.
+base_journal_max_use: 1G
+base_journal_keep_free: 3G
+base_journal_max_file_size: 64M
 base_battery_name: BAT1
 base_battery_charge_types: ""
 # Network: render /etc/netplan/02-wifi.yaml (Wi-Fi, static IP, both SSIDs).
