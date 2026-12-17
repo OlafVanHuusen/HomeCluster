@@ -2,7 +2,6 @@
 # Wired at the LAN switch in the roof space
 static_ip: 192.168.178.213
 # Interface k3s/flannel uses for node-to-node traffic (group_vars/k3s_server.yml).
-# The laptops use their wifi_iface instead.
 k3s_iface: eno1
 # The base role's netplan template is Wi-Fi only. neonode3's wired static IP
 # lives in /etc/netplan/00-installer-config.yaml (set by hand 2026-12-02).

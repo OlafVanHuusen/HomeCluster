@@ -1,5 +1,5 @@
 # Surface Go 2, Ubuntu Desktop 24.04, NetworkManager, production websites.
-# Not in the "base" group yet (see hosts.yml); its future is decided in phase 4.
+# Not in the "base" group (see hosts.yml); still the Docker prod host.
 # The values below describe how it differs today, so the base role would keep
 # them as they are if the Surface joins "base".
 static_ip: 192.168.178.212

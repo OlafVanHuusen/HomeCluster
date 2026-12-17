@@ -1,0 +1,10 @@
+# Like k3s's default local-path, but deleting a PVC keeps the data on disk.
+# Use it for every new PVC. Existing PVCs can't switch class (field is
+# immutable); their PVs were set to Retain by hand on 2026-12-17.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: local-path-retain
+provisioner: rancher.io/local-path
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer

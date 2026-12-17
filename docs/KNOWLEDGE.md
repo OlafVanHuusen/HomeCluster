@@ -11,7 +11,7 @@ operator's handbook: what exists, how to reach it, how to run it.
 
 ## 1. Status at a glance
 
-- **k3s HA cluster** (v1.37.2+k3s1, embedded etcd) on 4 nodes since
+- **k3s HA cluster** (v1.37.4+k3s1 since 2026-12-17, embedded etcd) on 4 nodes since
   2026-12-16: **3 control-plane + etcd voters** neonode3 (first server / API
   endpoint `.213`), neonode2, surface; **neonode1 = agent** (worker only).
   neonode1/2/3 are wired; only the Surface is on Wi-Fi.
@@ -170,7 +170,10 @@ ansible/
     host_vars/<host>.yml  static IP, Wi-Fi iface, per-host switches
   roles/base/             base OS setup (one tasks file per topic)
 k8s/
-  hello/                  learning app: whoami ×3, NodePort :30080
+  hello/                  learning app (NOT APPLIED, deleted 2026-12-17)
+  longhorn/               Longhorn HelmChart (NOT APPLIED, uninstalled 2026-12-17)
+  kube-system/            PDB for k3s's CoreDNS
+  storage/                StorageClass local-path-retain (use for new PVCs)
   sites/                  ns "sites": public websites + cloudflared
     cloudflared/  str8ts/  moodswings/  wgenial/
   backup/targets.json     every PVC and its application-aware backup profile
@@ -371,21 +374,53 @@ kubectl get nodes -o wide
 kubectl get pods -A -o wide
 kubectl -n kube-system get pods -l k8s-app=kube-dns
 
-# Maintenance on a node
-kubectl drain <node> --ignore-daemonsets --delete-emptydir-data
-kubectl uncordon <node>
-
-# neonode2 Wi-Fi drops (Git Bash)
-ssh neonode2 'sudo journalctl -k -b | grep -c "AP off"'
-
-# Wi-Fi watchdog log (neonode1)
-ssh neonode1 'journalctl -u wifi-watchdog --since today'
-
 # Internet outages: router vs Telekom (neonode3)
 ssh neonode3 'sudo netcheck report'       # last 7 days; `report 30` for 30
 ssh neonode3 'netcheck once'              # one probe right now
 ssh neonode3 'journalctl -u netcheck -f'  # live
 ```
+
+### Node maintenance (drain → reboot → uncordon)
+
+One node at a time; finish all checks before the next. Order: agent
+(neonode1) → voters that are not leader → leader last. Not during the 13:00
+PVC backup.
+
+**Downtime facts.** moodswings + wgenial use local-path PVCs on **neonode3**:
+their pods can't move, so draining neonode3 = both sites down until it is back
+(~2–3 min). str8ts, cloudflared, CoreDNS have 2 replicas + PDBs and hard
+spread, so other drains are invisible from outside.
+
+**API server.** The kubeconfig points at neonode3 (.213). While neonode3 is
+down, add `--server https://192.168.178.211:6443` to every kubectl command.
+
+```bash
+# etcdctl on a voter (neonode3 shown; use another voter if neonode3 is the target)
+E='sudo etcdctl --cacert=/var/lib/rancher/k3s/server/tls/etcd/server-ca.crt
+  --cert=/var/lib/rancher/k3s/server/tls/etcd/server-client.crt
+  --key=/var/lib/rancher/k3s/server/tls/etcd/server-client.key
+  --endpoints=https://192.168.178.213:2379,https://192.168.178.211:2379,https://192.168.178.212:2379'
+```
+
+1. **Pre-check** (all must hold, else stop):
+   - `kubectl get nodes`: all Ready.
+   - `$E endpoint status -w table` on a voter: 3 rows, same RAFT INDEX (±a
+     few), no ERRORS, IS LEARNER false everywhere. `$E endpoint health`: 3×
+     healthy. Losing one voter is fine *only* if the other two are healthy.
+   - `kubectl get pdb -A`: ALLOWED DISRUPTIONS 1 everywhere.
+2. **Drain:** `kubectl drain <node> --ignore-daemonsets
+   --delete-emptydir-data --timeout=5m`. Hangs on a PDB = the other replica
+   isn't Ready → stop, don't `--force`.
+3. **Node-specific step before reboot**, e.g. one-off file removals.
+4. **Reboot:** `ssh <node> 'sudo systemctl reboot'`.
+5. **Post-check:**
+   - `kubectl get node <node> -o wide`: Ready, expected KERNEL-VERSION.
+   - Voter: `$E endpoint status -w table` → 3 rows, same raft index again.
+   - `ssh <node> 'sudo journalctl -k -b | grep -c "apparmor=\"DENIED\""'` → 0.
+6. **Uncordon:** `kubectl uncordon <node>`. Pods don't rebalance by
+   themselves; that's fine (spread + PDBs only need 2 nodes).
+7. **Sites:** `curl -sI https://{str8ts,moodswings,wgenial-k8s}.clicque.de`
+   → 200/200/303.
 
 ### PC-based PVC backups (temporary phase 7a target)
 
@@ -474,6 +509,20 @@ ssh neonode3 'journalctl -u netcheck -f'  # live
   `systemctl stop netrollback.timer`. Netplan backups on the laptops:
   `/root/02-wifi.yaml.*.bak`.
 - **k3s upgrade:** bump `k3s_version`, run `k3s.yml`.
+- **Replace a dead etcd voter.** Trap: the first host in `k3s_server` gets
+  `cluster-init`; if that host has an empty disk, `k3s.yml` starts a second,
+  separate cluster instead of joining. So the replacement must never be first.
+  1. Check the 2 survivors are voters: `kubectl get nodes`, and on a survivor
+     `sudo etcdctl ... endpoint status -w table` (certs in
+     `/var/lib/rancher/k3s/server/tls/etcd`).
+  2. `kubectl delete node <dead>` (k3s then removes its etcd member);
+     confirm with `etcdctl ... member list`.
+  3. If the dead node was first in `hosts.yml`: move a survivor to the top.
+     That changes `api_endpoint`: run `k3s.yml --limit <new first>`, then
+     `--limit <other survivor>`, check voters after each.
+  4. New/reinstalled node: OS + `site.yml --limit <node>`; a reused disk first
+     gets `sudo /usr/local/bin/k3s-uninstall.sh`.
+  5. `ansible-playbook k3s.yml --limit <node>` (waits until it is a voter).
 
 ---
 
