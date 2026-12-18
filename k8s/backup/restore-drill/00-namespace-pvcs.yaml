@@ -1,0 +1,29 @@
+# Restore drill (KNOWLEDGE §8 "Restore drill"). Throwaway; NOT permanently applied.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: restore-drill
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: drill-moodswings-data
+  namespace: restore-drill
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: drill-wgenial-data
+  namespace: restore-drill
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi

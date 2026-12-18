@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""Export registered Kubernetes PVCs into restore-ready archives on the PC.
+"""Export registered Kubernetes PVCs (and an etcd snapshot) into restore-ready
+files on the PC.
 
-The script runs from WSL, builds a consistent archive in the pod's temporary
-/tmp directory, briefly stages the finished archive on the PVC, and downloads
-it from the owning node over SSH.  The PVC staging file is removed afterward.
+Per PVC: a consistent copy is built in the pod's /tmp, briefly staged on the
+PVC and downloaded from the owning node over SSH (SHA-256 checked). Targets
+are independent: one failing target doesn't stop the others. The result is
+written to <output>/summary.json; exit 0 = everything covered and exported,
+3 = some exported but incomplete, 1 = nothing usable.
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime
+import fcntl
 import hashlib
 import json
 import os
@@ -23,16 +28,14 @@ from typing import Any
 
 
 SUPPORTED_PROFILES = {"files", "sqlite-better-sqlite3"}
-
-# kubectl command prefix. select_api_server() appends --server=... when the
-# kubeconfig's own API server is down
-KUBECTL: list[str] = ["kubectl"]
-DEFAULT_API_SERVERS = [
-    "https://192.168.178.213:6443",  # neonode3
-    "https://192.168.178.211:6443",  # neonode2
-    "https://192.168.178.212:6443",  # surface
-]
+STAGE_DIR_NAME = ".home-cluster-backup-staging"
+STALE_MINUTES = 360
+ETCD_SNAPSHOT_DIR = "/var/lib/rancher/k3s/server/db/snapshots"
+ETCD_MAX_AGE_HOURS = 13
+CACHE_DIR = Path.home() / ".cache" / "home-cluster-backup"
 SSH_USER = os.environ.get("HOME_CLUSTER_SSH_USER", "neo")
+
+KUBECTL: list[str] = ["kubectl"]
 _node_ips: dict[str, str] = {}
 
 
@@ -41,41 +44,66 @@ def run(
     *,
     capture: bool = False,
     check: bool = True,
+    timeout: int = 600,
 ) -> subprocess.CompletedProcess[str]:
     print(f"+ {shlex.join(command)}", flush=True)
     return subprocess.run(
-        command,
-        check=check,
-        text=True,
-        capture_output=capture,
+        command, check=check, text=True, capture_output=capture, timeout=timeout
     )
 
 
 def kubectl_json(arguments: list[str]) -> dict[str, Any]:
-    result = run([*KUBECTL, *arguments, "-o", "json"], capture=True)
+    result = run([*KUBECTL, "--request-timeout=30s", *arguments, "-o", "json"], capture=True)
     return json.loads(result.stdout)
 
 
-def api_ready(extra: list[str]) -> bool:
-    probe = ["kubectl", *extra, "--request-timeout=8s", "get", "--raw", "/readyz"]
+def cluster_uid(extra: list[str]) -> str | None:
+    probe = [*KUBECTL, *extra, "--request-timeout=8s", "get", "namespace", "kube-system",
+             "-o", "jsonpath={.metadata.uid}"]
     print(f"+ {shlex.join(probe)}", flush=True)
-    result = subprocess.run(probe, text=True, capture_output=True)
-    return result.returncode == 0
+    try:
+        result = subprocess.run(probe, text=True, capture_output=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        return None
+    return result.stdout.strip() if result.returncode == 0 else None
 
 
-def select_api_server() -> None:
-    """Use the kubeconfig's server if it answers, else the first live voter."""
-    if api_ready([]):
-        return
+def select_api_server(cluster: dict[str, Any]) -> None:
+    """Use the context's server if it answers, else a cached voter; always
+    check the cluster identity before anything reads or writes data."""
+    KUBECTL.extend(["--context", cluster["context"]])
+    expected = cluster["kubeSystemUid"]
     configured = os.environ.get("HOME_CLUSTER_API_SERVERS")
-    servers = configured.split(",") if configured else DEFAULT_API_SERVERS
-    for server in servers:
-        extra = [f"--server={server.strip()}"]
-        if api_ready(extra):
-            print(f"kubeconfig API server unreachable; using {server}", flush=True)
-            KUBECTL.extend(extra)
-            return
-    raise RuntimeError("No Kubernetes API server is reachable")
+    cache = CACHE_DIR / "api-servers.json"
+    fallbacks = (
+        configured.split(",") if configured
+        else json.loads(cache.read_text()) if cache.is_file()
+        else []
+    )
+    for extra in [[], *([f"--server={s.strip()}"] for s in fallbacks)]:
+        uid = cluster_uid(extra)
+        if uid is None:
+            continue
+        if uid != expected:
+            raise RuntimeError(f"Wrong cluster: kube-system uid {uid}, expected {expected}")
+        if extra:
+            print(f"context API server unreachable; using {extra[0]}", flush=True)
+        KUBECTL.extend(extra)
+        remember_api_servers(cache)
+        return
+    raise RuntimeError("No API server of the expected cluster is reachable")
+
+
+def remember_api_servers(cache: Path) -> None:
+    nodes = kubectl_json(["get", "nodes", "-l", "node-role.kubernetes.io/etcd=true"])
+    servers = []
+    for node in nodes["items"]:
+        for address in node["status"]["addresses"]:
+            if address["type"] == "InternalIP":
+                servers.append(f"https://{address['address']}:6443")
+    if servers:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps(servers))
 
 
 def node_ip(node: str) -> str:
@@ -90,21 +118,23 @@ def node_ip(node: str) -> str:
 
 def ssh_base(ssh_client: str, node: str) -> list[str]:
     return [
-        ssh_client,
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ConnectTimeout=15",
-        "-o",
-        f"HostKeyAlias={node}",
-        "-l",
-        SSH_USER,
-        node_ip(node),
+        ssh_client, "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
+        "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4",
+        "-o", f"HostKeyAlias={node}", "-l", SSH_USER, node_ip(node),
     ]
+
+
+def ssh_capture(ssh_client: str, node: str, remote_command: str, timeout: int = 120) -> str:
+    return run([*ssh_base(ssh_client, node), remote_command], capture=True, timeout=timeout).stdout
 
 
 def target_key(target: dict[str, Any]) -> str:
     return f"{target['namespace']}/{target['pvc']}"
+
+
+def archive_name(target: dict[str, Any]) -> str:
+    # Namespaces and PVC names never contain "_", so this can't collide.
+    return f"{target['namespace']}_{target['pvc']}.tar.gz"
 
 
 def safe_archive_path(value: str) -> PurePosixPath:
@@ -116,6 +146,9 @@ def safe_archive_path(value: str) -> PurePosixPath:
 
 def validate_target(target: dict[str, Any]) -> None:
     key = target_key(target)
+    for field in ("namespace", "pvc"):
+        if not re.fullmatch(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?", target.get(field, "")):
+            raise ValueError(f"{key}: invalid {field}")
     if target.get("profile") not in SUPPORTED_PROFILES:
         raise ValueError(f"{key}: unsupported profile {target.get('profile')!r}")
     if not target.get("podSelector"):
@@ -123,218 +156,124 @@ def validate_target(target: dict[str, Any]) -> None:
     if not target.get("mounts"):
         raise ValueError(f"{key}: at least one mount is required")
 
+    sources = []
     for mount in target["mounts"]:
         if not PurePosixPath(mount["source"]).is_absolute():
             raise ValueError(f"{key}: mount source must be absolute")
         safe_archive_path(mount["archive"])
+        sources.append(PurePosixPath(mount["source"]))
+    archives = [mount["archive"] for mount in target["mounts"]]
+    if len(archives) != len(set(archives)):
+        raise ValueError(f"{key}: duplicate mount archive names")
 
     databases = target.get("databases", [])
     if target["profile"] == "sqlite-better-sqlite3" and not databases:
         raise ValueError(f"{key}: the SQLite profile requires a database")
     if target["profile"] == "files" and databases:
         raise ValueError(f"{key}: the files profile cannot declare databases")
-
     for database in databases:
-        if not PurePosixPath(database["source"]).is_absolute():
+        source = PurePosixPath(database["source"])
+        if not source.is_absolute():
             raise ValueError(f"{key}: database source must be absolute")
+        if not any(source.is_relative_to(s) for s in sources):
+            raise ValueError(f"{key}: database {source} is not inside a mount")
         safe_archive_path(database["archive"])
 
 
-def find_pod(target: dict[str, Any]) -> dict[str, Any]:
-    pod_list = kubectl_json(
-        [
-            "-n",
-            target["namespace"],
-            "get",
-            "pods",
-            "-l",
-            target["podSelector"],
-        ]
-    )
-    ready_pods = []
-    for pod in pod_list["items"]:
-        conditions = {
-            condition["type"]: condition["status"]
-            for condition in pod.get("status", {}).get("conditions", [])
-        }
-        if pod.get("status", {}).get("phase") == "Running" and conditions.get("Ready") == "True":
-            ready_pods.append(pod)
-
-    if len(ready_pods) != 1:
-        raise RuntimeError(
-            f"{target_key(target)}: expected exactly one ready pod for "
-            f"selector {target['podSelector']!r}, found {len(ready_pods)}"
-        )
-
-    pod = ready_pods[0]
-    claims = {
-        volume["persistentVolumeClaim"]["claimName"]
-        for volume in pod["spec"].get("volumes", [])
-        if "persistentVolumeClaim" in volume
-    }
-    if target["pvc"] not in claims:
-        raise RuntimeError(
-            f"{target_key(target)}: pod {pod['metadata']['name']} does not mount the PVC"
-        )
-    return pod
-
-
-def validate_coverage(config: dict[str, Any]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+def validate_registry(config: dict[str, Any]) -> list[dict[str, Any]]:
+    if config.get("version") != 1:
+        raise ValueError("Unsupported backup registry version")
+    cluster = config.get("cluster", {})
+    if not cluster.get("context") or not cluster.get("kubeSystemUid"):
+        raise ValueError("Registry needs cluster.context and cluster.kubeSystemUid")
     targets = config.get("targets", [])
     for target in targets:
         validate_target(target)
-
-    registered = [target_key(target) for target in targets]
-    if len(registered) != len(set(registered)):
+    keys = [target_key(t) for t in targets]
+    names = [archive_name(t) for t in targets]
+    if len(keys) != len(set(keys)) or len(names) != len(set(names)):
         raise ValueError("The backup registry contains a duplicate PVC")
+    return targets
 
+
+def check_coverage(config: dict[str, Any], targets: list[dict[str, Any]]) -> tuple[list[str], set[str]]:
+    """Return (unregistered PVCs, registered keys that exist)."""
     pvc_list = kubectl_json(["get", "pvc", "--all-namespaces"])
-    existing = {
-        f"{pvc['metadata']['namespace']}/{pvc['metadata']['name']}"
-        for pvc in pvc_list["items"]
-    }
+    existing = {f"{p['metadata']['namespace']}/{p['metadata']['name']}" for p in pvc_list["items"]}
+    registered = {target_key(t) for t in targets}
     ignored = set(config.get("ignoredPvcs", []))
-    unregistered = existing - set(registered) - ignored
-    missing = set(registered) - existing
-    if unregistered:
-        raise RuntimeError(f"Unregistered PVCs: {', '.join(sorted(unregistered))}")
-    if missing:
-        raise RuntimeError(f"Configured PVCs do not exist: {', '.join(sorted(missing))}")
+    return sorted(existing - registered - ignored), existing & registered
 
-    resolved = []
-    for target in targets:
-        pod = find_pod(target)
-        resolved.append((target, pod))
-        print(
-            f"covered: {target_key(target)} -> {pod['metadata']['name']} "
-            f"({target['profile']})"
+
+def find_pod(target: dict[str, Any]) -> dict[str, Any]:
+    pod_list = kubectl_json(["-n", target["namespace"], "get", "pods", "-l", target["podSelector"]])
+    ready = []
+    for pod in pod_list["items"]:
+        if pod["metadata"].get("deletionTimestamp"):
+            continue
+        conditions = {c["type"]: c["status"] for c in pod.get("status", {}).get("conditions", [])}
+        if pod.get("status", {}).get("phase") == "Running" and conditions.get("Ready") == "True":
+            ready.append(pod)
+    if len(ready) != 1:
+        raise RuntimeError(
+            f"expected exactly one ready pod for selector {target['podSelector']!r}, found {len(ready)}"
         )
-    return resolved
+    return ready[0]
 
 
-def remote_shell(namespace: str, pod: str, container: str, command: str) -> None:
-    run(
-        [
-            *KUBECTL,
-            "-n",
-            namespace,
-            "exec",
-            pod,
-            "-c",
-            container,
-            "--",
-            "sh",
-            "-ceu",
-            command,
-        ]
-    )
-
-
-def resolve_ssh_client(explicit: Path | None) -> str:
-    candidates = []
-    if explicit is not None:
-        candidates.append(str(explicit))
-    configured = os.environ.get("HOME_CLUSTER_SSH")
-    if configured:
-        candidates.append(configured)
-    # WSL's own ssh first: a VPN on Windows (seen 2026-12-16) blocks the
-    # Windows ssh.exe from reaching the LAN while WSL still gets through.
-    discovered = shutil.which("ssh")
-    if discovered:
-        candidates.append(discovered)
-    candidates.append("/mnt/c/Program Files/Git/usr/bin/ssh.exe")
-
-    for candidate in candidates:
-        if Path(candidate).is_file():
-            return candidate
-    raise FileNotFoundError(
-        "No SSH client found; pass --ssh-client or set HOME_CLUSTER_SSH"
-    )
-
-
-def resolve_storage(
-    target: dict[str, Any], pod: dict[str, Any]
-) -> tuple[str, str, str, str, str]:
-    """Return container, node, container stage paths, and host stage path."""
-    namespace = target["namespace"]
+def resolve_storage(target: dict[str, Any], pod: dict[str, Any]) -> dict[str, str]:
+    """Check that every configured mount is this PVC in one container and
+    return container, node and the staging paths (pod side and host side)."""
     pvc_name = target["pvc"]
-    pvc = kubectl_json(["-n", namespace, "get", "pvc", pvc_name])
+    pvc = kubectl_json(["-n", target["namespace"], "get", "pvc", pvc_name])
     pv_name = pvc.get("spec", {}).get("volumeName")
     if not pv_name:
-        raise RuntimeError(f"{target_key(target)}: PVC is not bound to a PV")
-    pv = kubectl_json(["get", "pv", pv_name])
-    pv_spec = pv.get("spec", {})
-    volume_root = (
-        pv_spec.get("local", {}).get("path")
-        or pv_spec.get("hostPath", {}).get("path")
-    )
+        raise RuntimeError("PVC is not bound to a PV")
+    pv_spec = kubectl_json(["get", "pv", pv_name]).get("spec", {})
+    volume_root = pv_spec.get("local", {}).get("path") or pv_spec.get("hostPath", {}).get("path")
     if not volume_root or not PurePosixPath(volume_root).is_absolute():
-        raise RuntimeError(
-            f"{target_key(target)}: PV {pv_name} is not a supported local filesystem volume"
-        )
+        raise RuntimeError(f"PV {pv_name} is not a supported local filesystem volume")
 
-    node = pod.get("spec", {}).get("nodeName")
-    if not node or not re.fullmatch(r"[a-zA-Z0-9.-]+", node):
-        raise RuntimeError(f"{target_key(target)}: unsafe or missing node name")
+    node = pod.get("spec", {}).get("nodeName", "")
+    if not re.fullmatch(r"[a-zA-Z0-9.-]+", node):
+        raise RuntimeError("unsafe or missing node name")
 
-    claim_volume_names = {
-        volume["name"]
-        for volume in pod["spec"].get("volumes", [])
-        if volume.get("persistentVolumeClaim", {}).get("claimName") == pvc_name
+    claim_volumes = {
+        v["name"] for v in pod["spec"].get("volumes", [])
+        if v.get("persistentVolumeClaim", {}).get("claimName") == pvc_name
     }
-    staging_mount = target["mounts"][0]["source"].rstrip("/") or "/"
-    candidates: list[tuple[str, dict[str, Any]]] = []
-    for container in pod["spec"].get("containers", []):
-        for mount in container.get("volumeMounts", []):
-            if (
-                mount.get("name") in claim_volume_names
-                and mount.get("mountPath", "").rstrip("/") == staging_mount
-            ):
-                candidates.append((container["name"], mount))
+    found: dict[str, tuple[str, str]] = {}
+    for mount in target["mounts"]:
+        source = mount["source"].rstrip("/") or "/"
+        hits = [
+            (c["name"], vm)
+            for c in pod["spec"].get("containers", [])
+            for vm in c.get("volumeMounts", [])
+            if vm.get("name") in claim_volumes and vm.get("mountPath", "").rstrip("/") == source
+        ]
+        if len(hits) != 1:
+            raise RuntimeError(f"mount {source}: expected one container mount of the PVC, found {len(hits)}")
+        container, vm = hits[0]
+        if vm.get("subPathExpr"):
+            raise RuntimeError("subPathExpr is not supported")
+        sub_path = PurePosixPath(vm.get("subPath", "."))
+        if sub_path.is_absolute() or ".." in sub_path.parts:
+            raise RuntimeError("unsafe volume subPath")
+        found[source] = (container, str(sub_path))
+    containers = {c for c, _ in found.values()}
+    if len(containers) != 1:
+        raise RuntimeError(f"mounts are spread over containers {sorted(containers)}")
 
-    if len(candidates) != 1:
-        raise RuntimeError(
-            f"{target_key(target)}: expected exactly one container mount for "
-            f"staging source {staging_mount!r}, found {len(candidates)}"
-        )
-    container, volume_mount = candidates[0]
-    if volume_mount.get("subPathExpr"):
-        raise RuntimeError(f"{target_key(target)}: subPathExpr is not supported")
-    sub_path = PurePosixPath(volume_mount.get("subPath", "."))
-    if sub_path.is_absolute() or ".." in sub_path.parts:
-        raise RuntimeError(f"{target_key(target)}: unsafe volume subPath")
-
-    safe_name = re.sub(r"[^a-zA-Z0-9_.-]", "-", target_key(target))
-    stage_directory_name = ".home-cluster-backup-staging"
-    stage_filename = f"{safe_name}.tar.gz"
-    container_stage_directory = str(
-        PurePosixPath(staging_mount) / stage_directory_name
-    )
-    container_stage_file = str(
-        PurePosixPath(container_stage_directory) / stage_filename
-    )
-    host_stage_file = str(
-        PurePosixPath(volume_root)
-        / sub_path
-        / stage_directory_name
-        / stage_filename
-    )
-    return (
-        container,
-        node,
-        container_stage_directory,
-        container_stage_file,
-        host_stage_file,
-    )
-
-
-def ssh_capture(ssh_client: str, node: str, remote_command: str) -> str:
-    command = [*ssh_base(ssh_client, node), remote_command]
-    return run(command, capture=True).stdout
+    first = target["mounts"][0]["source"].rstrip("/") or "/"
+    return {
+        "container": containers.pop(),
+        "node": node,
+        "pod_stage_dir": str(PurePosixPath(first) / STAGE_DIR_NAME),
+        "host_stage_dir": str(PurePosixPath(volume_root) / found[first][1] / STAGE_DIR_NAME),
+    }
 
 
 def sha256_file(path: Path) -> str:
-    """Hash a file without loading the whole backup archive into memory."""
     digest = hashlib.sha256()
     with path.open("rb") as source:
         for block in iter(lambda: source.read(1024 * 1024), b""):
@@ -342,269 +281,261 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def download_over_ssh(
-    ssh_client: str,
-    node: str,
-    remote_path: str,
-    destination: Path,
-) -> None:
-    remote_digest = ssh_capture(
-        ssh_client,
-        node,
-        f"sudo sha256sum -- {shlex.quote(remote_path)}",
-    ).split()[0]
+def download_over_ssh(ssh_client: str, node: str, remote_path: str, destination: Path) -> str:
+    remote_digest = ssh_capture(ssh_client, node, f"sudo sha256sum -- {shlex.quote(remote_path)}").split()[0]
     if not re.fullmatch(r"[0-9a-f]{64}", remote_digest):
         raise RuntimeError(f"Invalid remote SHA-256 for {remote_path}")
-
-    command = [
-        *ssh_base(ssh_client, node),
-        f"sudo cat -- {shlex.quote(remote_path)}",
-    ]
-    print(f"+ {shlex.join(command[:-1])} 'sudo cat -- <staged archive>'", flush=True)
+    command = [*ssh_base(ssh_client, node), f"sudo cat -- {shlex.quote(remote_path)}"]
+    print(f"+ {shlex.join(command[:-1])} 'sudo cat -- <file>'", flush=True)
     with destination.open("wb") as output:
-        result = subprocess.run(command, stdout=output, stderr=subprocess.PIPE)
+        result = subprocess.run(command, stdout=output, stderr=subprocess.PIPE, timeout=1800)
     if result.returncode != 0:
         message = result.stderr.decode(errors="replace").strip()
         raise RuntimeError(f"SSH download failed with exit {result.returncode}: {message}")
-
     local_digest = sha256_file(destination)
     if local_digest != remote_digest:
-        raise RuntimeError(
-            f"SHA-256 mismatch after SSH download: remote {remote_digest}, "
-            f"local {local_digest}"
-        )
+        raise RuntimeError(f"SHA-256 mismatch after SSH download: remote {remote_digest}, local {local_digest}")
     print(f"verified SSH transfer SHA-256: {local_digest}", flush=True)
+    return local_digest
+
+
+class Pod:
+    def __init__(self, namespace: str, name: str, container: str) -> None:
+        self.prefix = [*KUBECTL, "-n", namespace, "exec", name, "-c", container, "--"]
+
+    def sh(self, command: str, *, check: bool = True, timeout: int = 600) -> subprocess.CompletedProcess[str]:
+        return run([*self.prefix, "sh", "-ceu", command], check=check, timeout=timeout)
+
+    def exec(self, *argv: str, timeout: int = 900) -> None:
+        run([*self.prefix, *argv], timeout=timeout)
 
 
 def export_target(
     target: dict[str, Any],
-    pod: dict[str, Any],
     output_directory: Path,
     sqlite_helper: Path,
     ssh_client: str,
-) -> None:
-    namespace = target["namespace"]
-    pod_name = pod["metadata"]["name"]
-    safe_name = re.sub(r"[^a-zA-Z0-9_.-]", "-", target_key(target))
-    remote_root = f"/tmp/home-cluster-backup-{safe_name}"
-    remote_archive = f"/tmp/{safe_name}.tar.gz"
-    remote_helper = f"/tmp/sqlite-online-backup-{safe_name}.mjs"
-    local_archive = output_directory / f"{safe_name.replace('/', '_')}.tar.gz"
-    partial_archive = local_archive.with_name(local_archive.name + ".partial")
-    (
-        container,
-        node,
-        container_stage_directory,
-        container_stage_file,
-        host_stage_file,
-    ) = resolve_storage(target, pod)
-    container_stage_partial = container_stage_file + ".partial"
+    run_id: str,
+    warnings: list[str],
+) -> dict[str, Any]:
+    key = target_key(target)
+    pod_object = find_pod(target)
+    storage = resolve_storage(target, pod_object)
+    pod_name = pod_object["metadata"]["name"]
+    pod = Pod(target["namespace"], pod_name, storage["container"])
+    q = shlex.quote
 
-    cleanup_command = (
-        f"rm -rf {shlex.quote(remote_root)} "
-        f"{shlex.quote(remote_archive)} {shlex.quote(remote_helper)}; "
-        f"rm -f {shlex.quote(container_stage_file)} "
-        f"{shlex.quote(container_stage_partial)}; "
-        f"rmdir {shlex.quote(container_stage_directory)} 2>/dev/null || true"
+    tag = f"hcb-{run_id}-{archive_name(target).removesuffix('.tar.gz')}"
+    work = f"/tmp/{tag}"
+    archive = f"/tmp/{tag}.tar.gz"
+    helper = f"/tmp/{tag}-sqlite.mjs"
+    stage_dir = storage["pod_stage_dir"]
+    stage_file = f"{stage_dir}/{tag}.tar.gz"
+    host_stage_file = f"{storage['host_stage_dir']}/{tag}.tar.gz"
+    local_archive = output_directory / archive_name(target)
+    partial = local_archive.with_name(local_archive.name + ".partial")
+    partial.unlink(missing_ok=True)
+
+    # Leftovers of crashed runs older than STALE_MINUTES; never touches a
+    # parallel run's fresh files.
+    pod.sh(
+        f"find /tmp -maxdepth 1 -name 'hcb-*' -mmin +{STALE_MINUTES} -exec rm -rf {{}} +; "
+        f"if [ -d {q(stage_dir)} ]; then find {q(stage_dir)} -type f -mmin +{STALE_MINUTES} -delete; fi; "
+        f"mkdir -p {q(work)} {q(stage_dir)}"
     )
-    remote_shell(namespace, pod_name, container, cleanup_command)
-    partial_archive.unlink(missing_ok=True)
-
     try:
-        remote_shell(
-            namespace,
-            pod_name,
-            container,
-            f"test ! -e {shlex.quote(container_stage_directory)} && "
-            f"mkdir -p {shlex.quote(remote_root)}",
-        )
-
         for mount in target["mounts"]:
             source = mount["source"].rstrip("/")
-            destination = str(PurePosixPath(remote_root) / safe_archive_path(mount["archive"]))
-            remote_shell(
-                namespace,
-                pod_name,
-                container,
-                f"mkdir -p {shlex.quote(destination)} && "
-                f"cp -a {shlex.quote(source + '/.')} {shlex.quote(destination + '/')}",
+            destination = str(PurePosixPath(work) / safe_archive_path(mount["archive"]))
+            pod.sh(
+                f"mkdir -p {q(destination)} && cp -a {q(source + '/.')} {q(destination + '/')} && "
+                f"rm -rf {q(destination + '/' + STAGE_DIR_NAME)}"
             )
 
         if target["profile"] == "sqlite-better-sqlite3":
-            run(
-                [
-                    *KUBECTL,
-                    "-n",
-                    namespace,
-                    "cp",
-                    "-c",
-                    container,
-                    str(sqlite_helper),
-                    f"{pod_name}:{remote_helper}",
-                ]
-            )
+            run([*KUBECTL, "-n", target["namespace"], "cp", "-c", storage["container"],
+                 str(sqlite_helper), f"{pod_name}:{helper}"], timeout=120)
             for database in target["databases"]:
-                destination = str(
-                    PurePosixPath(remote_root) / safe_archive_path(database["archive"])
+                destination = str(PurePosixPath(work) / safe_archive_path(database["archive"]))
+                pod.sh(
+                    f"mkdir -p {q(str(PurePosixPath(destination).parent))} && "
+                    f"rm -f {q(destination)} {q(destination + '-wal')} {q(destination + '-shm')}"
                 )
-                remote_shell(
-                    namespace,
-                    pod_name,
-                    container,
-                    f"mkdir -p {shlex.quote(str(PurePosixPath(destination).parent))} && "
-                    f"rm -f {shlex.quote(destination)} "
-                    f"{shlex.quote(destination + '-wal')} {shlex.quote(destination + '-shm')}",
-                )
-                run(
-                    [
-                        *KUBECTL,
-                        "-n",
-                        namespace,
-                        "exec",
-                        pod_name,
-                        "-c",
-                        container,
-                        "--",
-                        "node",
-                        remote_helper,
-                        database["source"],
-                        destination,
-                    ]
-                )
+                pod.exec("node", helper, database["source"], destination)
 
-        run(
-            [
-                *KUBECTL,
-                "-n",
-                namespace,
-                "exec",
-                pod_name,
-                "-c",
-                container,
-                "--",
-                "tar",
-                "-C",
-                remote_root,
-                "-czf",
-                remote_archive,
-                ".",
-            ]
-        )
-        remote_shell(
-            namespace,
-            pod_name,
-            container,
-            f"mkdir {shlex.quote(container_stage_directory)} && "
-            f"cp {shlex.quote(remote_archive)} {shlex.quote(container_stage_partial)} && "
-            f"mv {shlex.quote(container_stage_partial)} {shlex.quote(container_stage_file)} && "
-            "sync",
-        )
-        download_over_ssh(
-            ssh_client,
-            node,
-            host_stage_file,
-            partial_archive,
-        )
+        pod.exec("tar", "-C", work, "-czf", archive, ".")
+        pod.sh(f"cp {q(archive)} {q(stage_file + '.partial')} && mv {q(stage_file + '.partial')} {q(stage_file)} && sync")
+        digest = download_over_ssh(ssh_client, storage["node"], host_stage_file, partial)
 
-        with tarfile.open(partial_archive, "r:gz") as archive:
-            files = [member for member in archive.getmembers() if member.isfile()]
-            names = {member.name.removeprefix("./") for member in files}
-            if not files:
-                raise RuntimeError(f"{target_key(target)}: archive contains no files")
-            for database in target.get("databases", []):
-                expected = str(safe_archive_path(database["archive"]))
-                if expected not in names:
-                    raise RuntimeError(
-                        f"{target_key(target)}: archive is missing {expected}"
-                    )
-                if expected + "-wal" in names or expected + "-shm" in names:
-                    raise RuntimeError(
-                        f"{target_key(target)}: archive contains live SQLite sidecar files"
-                    )
+        with tarfile.open(partial, "r:gz") as tar:
+            files = {m.name.removeprefix("./") for m in tar.getmembers() if m.isfile()}
+        if not files:
+            raise RuntimeError("archive contains no files")
+        for mount in target["mounts"]:
+            prefix = str(safe_archive_path(mount["archive"])) + "/"
+            if not any(name.startswith(prefix) for name in files):
+                warnings.append(f"{key}: mount {mount['source']} is empty in the archive")
+        for database in target.get("databases", []):
+            expected = str(safe_archive_path(database["archive"]))
+            if expected not in files:
+                raise RuntimeError(f"archive is missing {expected}")
+            if expected + "-wal" in files or expected + "-shm" in files:
+                raise RuntimeError("archive contains live SQLite sidecar files")
+        if any(STAGE_DIR_NAME in name for name in files):
+            raise RuntimeError("archive contains backup staging files")
 
-        os.replace(partial_archive, local_archive)
-        print(
-            f"exported: {target_key(target)} -> {local_archive} "
-            f"({local_archive.stat().st_size} bytes)"
-        )
+        os.replace(partial, local_archive)
+        size = local_archive.stat().st_size
+        print(f"exported: {key} -> {local_archive} ({size} bytes)", flush=True)
+        return {"key": key, "file": local_archive.name, "bytes": size, "sha256": digest}
     finally:
-        run(
-            [
-                *KUBECTL,
-                "-n",
-                namespace,
-                "exec",
-                pod_name,
-                "-c",
-                container,
-                "--",
-                "sh",
-                "-c",
-                cleanup_command,
-            ],
-            check=False,
+        cleanup = pod.sh(
+            f"rm -rf {q(work)} {q(archive)} {q(helper)} {q(stage_file)} {q(stage_file + '.partial')}; "
+            f"rmdir {q(stage_dir)} 2>/dev/null || true",
+            check=False, timeout=120,
         )
-        run(
-            [
-                *ssh_base(ssh_client, node),
-                f"sudo rm -f -- {shlex.quote(host_stage_file)} "
-                f"{shlex.quote(host_stage_file + '.partial')}; "
-                f"sudo rmdir -- {shlex.quote(str(PurePosixPath(host_stage_file).parent))} "
-                "2>/dev/null || true",
-            ],
-            check=False,
-        )
-        partial_archive.unlink(missing_ok=True)
+        if cleanup.returncode != 0:
+            warnings.append(f"{key}: pod cleanup failed (exit {cleanup.returncode}); "
+                            f"files /tmp/{tag}* may remain in {pod_name}")
+            try:
+                ssh_capture(ssh_client, storage["node"], f"sudo rm -f -- {q(host_stage_file)}")
+            except Exception as error:
+                warnings.append(f"{key}: staging file {host_stage_file} on {storage['node']} may remain: {error}")
+        partial.unlink(missing_ok=True)
+
+
+def export_etcd_snapshot(output_directory: Path, ssh_client: str) -> dict[str, Any]:
+    """Copy the newest scheduled k3s etcd snapshot from the first voter that
+    has a fresh one. Stable local name, so Restic groups it over time."""
+    nodes = kubectl_json(["get", "nodes", "-l", "node-role.kubernetes.io/etcd=true"])["items"]
+    errors = []
+    for node in nodes:
+        name = node["metadata"]["name"]
+        ready = {c["type"]: c["status"] for c in node["status"]["conditions"]}.get("Ready")
+        if ready != "True":
+            errors.append(f"{name}: not Ready")
+            continue
+        try:
+            line = ssh_capture(
+                ssh_client, name,
+                f"sudo find {ETCD_SNAPSHOT_DIR} -maxdepth 1 -type f -name 'etcd-snapshot-*' "
+                "-printf '%T@ %p\\n' | sort -n | tail -1",
+            ).strip()
+            if not line:
+                raise RuntimeError("no snapshots")
+            mtime, remote = line.split(" ", 1)
+            age = (datetime.datetime.now().timestamp() - float(mtime)) / 3600
+            if age > ETCD_MAX_AGE_HOURS:
+                raise RuntimeError(f"newest snapshot is {age:.1f} h old")
+            local = output_directory / "etcd-snapshot.db"
+            partial = local.with_name(local.name + ".partial")
+            try:
+                digest = download_over_ssh(ssh_client, name, remote, partial)
+                if partial.stat().st_size == 0:
+                    raise RuntimeError("snapshot is empty")
+                os.replace(partial, local)
+            finally:
+                partial.unlink(missing_ok=True)
+            print(f"exported: etcd {remote} from {name} ({age:.1f} h old)", flush=True)
+            return {"key": "etcd", "file": local.name, "bytes": local.stat().st_size,
+                    "sha256": digest, "source": f"{name}:{remote}"}
+        except Exception as error:
+            errors.append(f"{name}: {error}")
+    raise RuntimeError("; ".join(errors) or "no etcd voters found")
+
+
+def resolve_ssh_client(explicit: Path | None) -> str:
+    candidates = [str(explicit)] if explicit else []
+    if os.environ.get("HOME_CLUSTER_SSH"):
+        candidates.append(os.environ["HOME_CLUSTER_SSH"])
+    # WSL's own ssh first: a VPN on Windows blocks the Windows ssh.exe.
+    if shutil.which("ssh"):
+        candidates.append(shutil.which("ssh"))
+    candidates.append("/mnt/c/Program Files/Git/usr/bin/ssh.exe")
+    for candidate in candidates:
+        if Path(candidate).is_file():
+            return candidate
+    raise FileNotFoundError("No SSH client found; pass --ssh-client or set HOME_CLUSTER_SSH")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--check", action="store_true")
-    parser.add_argument(
-        "--ssh-client",
-        type=Path,
-        help="SSH executable; defaults to WSL ssh, then Git for Windows ssh.exe",
-    )
-    parser.add_argument(
-        "--target",
-        action="append",
-        default=[],
-        help="Export only this namespace/PVC; may be supplied more than once",
-    )
+    parser.add_argument("--check", action="store_true",
+                        help="resolve everything (pods, storage, SSH) without exporting")
+    parser.add_argument("--etcd-snapshot", action="store_true",
+                        help="also copy the newest etcd snapshot")
+    parser.add_argument("--ssh-client", type=Path)
+    parser.add_argument("--target", action="append", default=[],
+                        help="only this namespace/PVC; may be given more than once")
     arguments = parser.parse_args()
 
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    lock = (CACHE_DIR / "export.lock").open("w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise RuntimeError("another export is running") from None
+
     config = json.loads(arguments.config.read_text(encoding="utf-8"))
-    if config.get("version") != 1:
-        raise ValueError("Unsupported backup registry version")
+    targets = validate_registry(config)
+    select_api_server(config["cluster"])
+    ssh_client = resolve_ssh_client(arguments.ssh_client)
 
-    select_api_server()
-
-    resolved_targets = validate_coverage(config)
+    unregistered, existing = check_coverage(config, targets)
     if arguments.target:
-        requested = set(arguments.target)
-        known = {target_key(target) for target, _ in resolved_targets}
-        unknown = requested - known
+        unknown = set(arguments.target) - {target_key(t) for t in targets}
         if unknown:
             raise ValueError(f"Unknown backup targets: {', '.join(sorted(unknown))}")
-        resolved_targets = [
-            (target, pod)
-            for target, pod in resolved_targets
-            if target_key(target) in requested
-        ]
-    if arguments.check:
-        print("Backup registry covers every current PVC.")
-        return 0
+        targets = [t for t in targets if target_key(t) in arguments.target]
+
+    run_id = datetime.datetime.now().strftime("%Y%m%dT%H%M%S") + f"-{os.getpid()}"
+    summary: dict[str, Any] = {"runId": run_id, "exported": [], "failed": [],
+                               "unregistered": unregistered, "warnings": []}
+    for pvc in unregistered:
+        print(f"NOT COVERED: {pvc} is not in the registry", flush=True)
 
     arguments.output.mkdir(parents=True, exist_ok=True)
     sqlite_helper = Path(__file__).with_name("sqlite-online-backup.mjs")
     if not sqlite_helper.is_file():
         raise FileNotFoundError(sqlite_helper)
-    ssh_client = resolve_ssh_client(arguments.ssh_client)
 
-    for target, pod in resolved_targets:
-        export_target(target, pod, arguments.output, sqlite_helper, ssh_client)
+    for target in targets:
+        key = target_key(target)
+        try:
+            if key not in existing:
+                raise RuntimeError("PVC does not exist")
+            if arguments.check:
+                storage = resolve_storage(target, find_pod(target))
+                ssh_capture(ssh_client, storage["node"], f"sudo test -d {shlex.quote(str(PurePosixPath(storage['host_stage_dir']).parent))}")
+                print(f"ok: {key} -> {storage['container']} on {storage['node']}", flush=True)
+                summary["exported"].append({"key": key, "check": True})
+            else:
+                summary["exported"].append(
+                    export_target(target, arguments.output, sqlite_helper, ssh_client, run_id, summary["warnings"])
+                )
+        except Exception as error:
+            print(f"FAILED: {key}: {error}", flush=True)
+            summary["failed"].append({"key": key, "error": str(error)})
+
+    if arguments.etcd_snapshot and not arguments.target:
+        try:
+            if arguments.check:
+                print("ok: etcd snapshot export not tried in --check", flush=True)
+            else:
+                summary["exported"].append(export_etcd_snapshot(arguments.output, ssh_client))
+        except Exception as error:
+            print(f"FAILED: etcd: {error}", flush=True)
+            summary["failed"].append({"key": "etcd", "error": str(error)})
+
+    for warning in summary["warnings"]:
+        print(f"WARNING: {warning}", flush=True)
+    (arguments.output / "summary.json").write_text(json.dumps(summary, indent=2))
+    if not summary["exported"]:
+        return 1
+    if summary["failed"] or summary["unregistered"]:
+        return 3
     return 0
 
 

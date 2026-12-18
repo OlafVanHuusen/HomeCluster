@@ -1,0 +1,89 @@
+# Restore drill apps: copies of sites/moodswings + sites/wgenial on the drill PVCs.
+# Own labels (app=drill-*), no Service: the tunnel can never route here.
+# Keep the image digests in sync with k8s/sites/.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: drill-moodswings
+  namespace: restore-drill
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: drill-moodswings}
+  template:
+    metadata:
+      labels: {app: drill-moodswings}
+    spec:
+      securityContext: {runAsUser: 1000, runAsGroup: 1000, runAsNonRoot: true}
+      containers:
+        - name: moodswings
+          image: ghcr.io/olafvanhuusen/moodswings@sha256:527a41031f028c939b9511d80807571a95468c19652ab36915336aa72f12ab52
+          command: ["node", "server/index.js"]
+          securityContext: {allowPrivilegeEscalation: false}
+          env:
+            - {name: PORT, value: "8080"}
+          ports:
+            - {name: http, containerPort: 8080}
+          volumeMounts:
+            - {name: data, mountPath: /app/data, subPath: data}
+            - {name: data, mountPath: /app/public/cards, subPath: cards}
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: drill-moodswings-data}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: drill-wgenial
+  namespace: restore-drill
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: drill-wgenial}
+  template:
+    metadata:
+      labels: {app: drill-wgenial}
+    spec:
+      imagePullSecrets:
+        - name: ghcr-pull
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        fsGroup: 1000
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: wgenial
+          image: ghcr.io/olafvanhuusen/wgenial@sha256:f2d5bfd45d26e054ee69968fcc734b2c50417808bf0fac3c9c3a504841e8bbed
+          securityContext: {allowPrivilegeEscalation: false}
+          env:
+            - {name: ORIGIN, value: "http://localhost:18081"}
+            - {name: PORT, value: "8080"}
+            - {name: TZ, value: Europe/Berlin}
+            - {name: DATABASE_PATH, value: /data/wgenial.sqlite}
+            - {name: UPLOAD_DIR, value: /data/uploads}
+            - {name: BACKUP_DIR, value: /backups}
+            - {name: BODY_SIZE_LIMIT, value: 12M}
+          ports:
+            - {name: http, containerPort: 8080}
+          volumeMounts:
+            - {name: storage, mountPath: /data, subPath: data}
+            - {name: storage, mountPath: /backups, subPath: backups}
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits: {memory: 512Mi}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+            failureThreshold: 6
+      volumes:
+        - name: storage
+          persistentVolumeClaim: {claimName: drill-wgenial-data}

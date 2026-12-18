@@ -1,5 +1,9 @@
 {
   "version": 1,
+  "cluster": {
+    "context": "home",
+    "kubeSystemUid": "90cc17a5-673f-4fa3-9e94-65e3a4382bb4"
+  },
   "ignoredPvcs": [],
   "targets": [
     {

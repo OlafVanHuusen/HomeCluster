@@ -416,7 +416,9 @@ E='sudo etcdctl --cacert=/var/lib/rancher/k3s/server/tls/etcd/server-ca.crt
 5. **Post-check:**
    - `kubectl get node <node> -o wide`: Ready, expected KERNEL-VERSION.
    - Voter: `$E endpoint status -w table` → 3 rows, same raft index again.
-   - `ssh <node> 'sudo journalctl -k -b | grep -c "apparmor=\"DENIED\""'` → 0.
+   - `ssh <node> 'sudo journalctl -k -b | grep -c "DENIED\" operation=\"signal\""'`
+     → 0 (other denials, e.g. profile `who` reading `/etc/passwd`, are
+     Ubuntu's own profiles and unrelated).
 6. **Uncordon:** `kubectl uncordon <node>`. Pods don't rebalance by
    themselves; that's fine (spread + PDBs only need 2 nodes).
 7. **Sites:** `curl -sI https://{str8ts,moodswings,wgenial-k8s}.clicque.de`
@@ -428,7 +430,8 @@ E='sudo etcdctl --cacert=/var/lib/rancher/k3s/server/tls/etcd/server-ca.crt
 (`k8s/kube-system/kured.yaml`, chart 6.1.0 = kured 1.23.0) reboots nodes that
 have `/var/run/reboot-required`, one at a time:
 
-1. Every 10 min (inside the time window) each node's kured pod runs
+1. Every 10 min inside the window **03:00–06:00 Europe/Berlin** (and
+   ~1×/min for kured's metric) each node's kured pod runs
    `/usr/local/sbin/kured-guard` on the host. Exit 0 only if a reboot is
    pending, there's no hold file, every node is Ready and uncordoned, all 3
    voters' API servers report `[+]etcd-readiness ok` (that voter's own etcd
@@ -470,18 +473,36 @@ works too but the next `kured.yml` run removes it.
 - Entry point: `k8s/tools/run-pvc-backup.ps1`. Logs are written to
   `D:\HomeServerBackups\logs`. Run the script manually in PowerShell for an
   on-demand backup.
-- `k8s/backup/targets.json` is the registry. The exporter refuses to run if a
-  current PVC is not registered, so every new stateful service needs a target
-  and a suitable consistency profile. The current SQLite profile uses the
-  application's `better-sqlite3` to make and integrity-check an online copy.
-- Data path: make the consistent archive in the application pod's `/tmp`,
-  briefly copy the completed archive to a hidden directory on its PVC, stream
-  it from the owning node over SSH, compare SHA-256, then remove all staging
-  files. Bulk data does not use `kubectl cp`.
+- `k8s/backup/targets.json` is the registry, incl. `cluster.context` +
+  `cluster.kubeSystemUid` (the exporter refuses any other cluster). Every
+  current PVC must be registered (or in `ignoredPvcs`); an unregistered one
+  makes the run **incomplete** (alert), the registered ones are still saved.
+  Every `mounts[].source` must be a mount of that PVC in one container. The
+  SQLite profile uses the app's `better-sqlite3` for an online copy +
+  `integrity_check` (files and DB are copied a few seconds apart, not one
+  atomic point in time).
+- Data path: consistent archive in the pod's `/tmp/hcb-<run>-…`, briefly
+  staged in `<first mount>/.home-cluster-backup-staging/`, streamed from the
+  node over SSH, SHA-256 compared, staging removed (leftovers of crashed runs
+  are deleted after 6 h). Bulk data does not use `kubectl cp`. Archive name
+  `<ns>_<pvc>.tar.gz`.
+- Also copies the newest scheduled **etcd snapshot** (k3s takes one every
+  12 h on each voter, `/var/lib/rancher/k3s/server/db/snapshots`) from the
+  first Ready voter whose newest is < 13 h old → `etcd-snapshot.db`. A
+  restore also needs the server token (`vault_k3s_token`); etcd restore itself
+  is untested.
+- Each target is independent; exporter writes `summary.json` and exits 0
+  (complete), 3 (partial) or 1 (nothing). The wrapper checks the SHA-256s,
+  makes **one Restic snapshot per item** (tags `home-cluster-pvc,<ns>/<pvc>`
+  or `home-cluster-etcd`), then prunes; partial → snapshots of what worked +
+  failure toast. Only one exporter runs at a time (lock in
+  `~/.cache/home-cluster-backup/`). `--check` resolves pods, storage and SSH
+  without exporting.
 - SSH uses WSL's own `ssh` first (VPN-proof), to the node's InternalIP as
-  `neo` with `HostKeyAlias=<node>`. kubectl: if the kubeconfig's API server
-  doesn't answer, the exporter falls back to the other voters
-  (`HOME_CLUSTER_API_SERVERS` overrides the list).
+  `neo` with `HostKeyAlias=<node>`. kubectl: if the context's API server
+  doesn't answer, the exporter tries the voters it saw last time
+  (`~/.cache/home-cluster-backup/api-servers.json`; `HOME_CLUSTER_API_SERVERS`
+  overrides).
 - **Alerts:** a failed run shows a Windows toast; each run also warns if the
   last successful run is older than 48 h. Background: every run failed
   silently 2026-12-06 → 12-16 (kubeconfig pointed only at the powered-off
@@ -489,9 +510,13 @@ works too but the next `kured.yml` run removes it.
   `38876603`.
 - The encrypted Restic repository is
   `D:\HomeServerBackups\home-cluster-restic`; current export staging is next
-  to it. Retention is 7 daily, 7 weekly, 7 monthly and 7 yearly snapshots.
-  List snapshots by running the Restic executable with `-r` and that path
-  after loading the DPAPI-protected password.
+  to it. Retention is 7 daily, 7 weekly, 7 monthly and 7 yearly snapshots
+  per item. List snapshots by running the Restic executable with `-r` and
+  that path after loading the DPAPI-protected password. The 8 combined
+  snapshots from before 2026-12-18 (tag `home-cluster-pvc` only, both apps
+  in one) are their own retention group that never grows, so the policy
+  would keep them forever; the wrapper forgets each one 90 days after it was
+  taken (last one 2027-03-17).
 - Kubernetes has no generic built-in command that makes application-consistent
   backups of arbitrary local-path PVCs. CSI snapshots also require a capable
   storage driver and are not automatically database-consistent. The longer
@@ -502,6 +527,68 @@ works too but the next `kured.yml` run removes it.
   can truncate an
   exec/cp stream when the remote process exits before buffered output drains.
   That is why the exporter uses SSH as the actual file-transfer protocol.
+
+### Restore drill / restoring a PVC backup
+
+Last drill **2026-12-18, passed** (snapshot `20ccb445` of 2026-12-17 20:19,
+~10 min end to end): both archives gzip-OK, uid 1000 everywhere, SQLite
+`integrity_check ok`, row counts = live; loaded into fresh PVCs on neonode1,
+checksums = PC side; both apps started, `/healthz` 200, moodswings serves
+pages + card images, wgenial login page 200. Repeat after changes to the
+exporter or `pvc-load.sh`, and at least every few months.
+
+1. **Restic → PC** (PowerShell; password via DPAPI like
+   `run-pvc-backup.ps1`): `restic -r D:\HomeServerBackups\home-cluster-restic
+   restore latest --tag 'home-cluster-pvc,sites/wgenial-data' --host
+   $env:COMPUTERNAME --target <dir>` (comma = both tags) →
+   `<dir>\D\HomeServerBackups\home-cluster-staging\current\
+   sites_wgenial-data.tar.gz`. Older state: `restic snapshots`, restore by
+   ID (before 2026-12-18: one snapshot with both apps, `<ns>-<pvc>.tar.gz`).
+2. **Check before loading** (WSL): `gzip -t`, `tar -tzvf` (owner `node/node`,
+   folders as in `targets.json`), SQLite `pragma integrity_check`, checksum:
+   `find . -type f -exec md5sum {} + | LC_ALL=C sort -k2 | md5sum`.
+3. **Fresh PVC**: `kubectl apply -f k8s/backup/restore-drill/00-namespace-pvcs.yaml`
+   and copy the pull secret for wgenial: `kubectl -n sites get secret
+   ghcr-pull -o json | python3 -c 'import json,sys; s=json.load(sys.stdin);
+   s["metadata"]={"name":"ghcr-pull","namespace":"restore-drill"};
+   print(json.dumps(s))' | kubectl apply -f -` (no jq in WSL).
+4. **Load** (WSL): `bash k8s/tools/pvc-load.sh --node neonode1 --expect
+   data,cards restore-drill drill-moodswings-data <archive>.tar.gz` (wgenial:
+   `--expect data,backups`). It re-does the step-2 checks itself, loads only
+   into an empty claim and compares checksum, file count and owners
+   in the volume against the archive; "OK: … matches the archive" or it
+   exits non-zero.
+5. **Start + test**: `kubectl apply -f k8s/backup/restore-drill/10-apps.yaml`,
+   port-forward, `/healthz`, a page, in-pod `integrity_check` with the app's
+   own `better-sqlite3`.
+6. **Clean up the same day**: `kubectl delete ns restore-drill` (PVs are
+   Delete → folders go too), delete the plaintext restore on the PC. A drill
+   PVC left behind makes the 13:00 backup fail (unregistered PVC).
+
+**`pvc-load.sh` refuses** (tested 2026-12-18): damaged/truncated gzip,
+unreadable tar, absolute or `..` paths, missing `--expect` folder, failed
+SQLite `integrity_check`, unbound PVC without `--node`, `--node` ≠ the bound
+volume's node, any pod using the claim, an existing loader pod (= lock; a
+leftover needs a manual delete), a non-empty claim. `--check-only` does only
+the offline checks (use it before the downtime starts).
+
+**Real restore into a live app** (fresh claim, old data kept):
+
+1. Restic restore + `pvc-load.sh --check-only … <archive>`.
+2. `kubectl get pv`: the app's PV must show `Retain` (both are, since
+   2026-12-16). Note the PV name and node.
+3. `kubectl -n sites scale deploy/<app> --replicas=0`.
+4. `kubectl -n sites delete pvc <app>-data` → PV goes `Released`, its
+   folder stays on the node (= fallback).
+5. Recreate the claim: in `k8s/sites/<app>/00-pvc.yaml` switch
+   `storageClassName` to `local-path-retain` (only possible now, the field is
+   immutable), `kubectl apply` it.
+6. `pvc-load.sh --node <node> --expect … sites <app>-data <archive>` (another
+   node = moves the app there).
+7. Scale to 1, test the site. Once happy: `kubectl delete pv <old PV>` and
+   remove its folder on the node by hand.
+
+Production Wgenial and RPS MySQL on the Surface are not in this backup.
 
 ### Longhorn pilot preparation
 

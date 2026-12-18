@@ -73,6 +73,12 @@ function Get-LastSuccessTime {
     return $null
 }
 
+# .NET parses at most 7 fractional digits; restic writes 9.
+function ConvertFrom-ResticTime {
+    param([Parameter(Mandatory)] [string] $Time)
+    return [datetime]($Time -replace '(\.\d{7})\d+', '$1')
+}
+
 function Find-Restic {
     $command = Get-Command restic.exe -ErrorAction SilentlyContinue
     if ($command) {
@@ -112,18 +118,33 @@ try {
     }
     New-Item -ItemType Directory -Path $stagingDirectory | Out-Null
 
+    $runStart = Get-Date
     $wslExporter = ConvertTo-WslPath $exporterFile
     $wslConfig = ConvertTo-WslPath $configFile
     $wslStaging = ConvertTo-WslPath $stagingDirectory
-    Invoke-Native -Description 'PVC export' -Command {
-        & wsl.exe -d $wslDistro -- env `
-            'PATH=/home/lclic/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' `
-            python3 $wslExporter --config $wslConfig --output $wslStaging
+    & wsl.exe -d $wslDistro -- env `
+        'PATH=/home/lclic/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' `
+        python3 $wslExporter --config $wslConfig --output $wslStaging --etcd-snapshot
+    $exportExit = $LASTEXITCODE
+    # 0 = complete, 3 = partial (save what worked, then alert), else nothing usable.
+    if ($exportExit -ne 0 -and $exportExit -ne 3) {
+        throw "Export failed with exit code $exportExit"
     }
 
-    $archives = @(Get-ChildItem -LiteralPath $stagingDirectory -Filter '*.tar.gz' -File)
-    if ($archives.Count -eq 0) {
-        throw 'PVC export produced no archives.'
+    $summary = Get-Content -LiteralPath (Join-Path $stagingDirectory 'summary.json') -Raw | ConvertFrom-Json
+    $items = @($summary.exported)
+    if ($items.Count -eq 0) {
+        throw 'Export produced nothing.'
+    }
+    $onDisk = @(Get-ChildItem -LiteralPath $stagingDirectory -File | Where-Object Name -ne 'summary.json')
+    if ($onDisk.Count -ne $items.Count) {
+        throw "Staging holds $($onDisk.Count) files, summary lists $($items.Count)."
+    }
+    foreach ($item in $items) {
+        $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $stagingDirectory $item.file)).Hash
+        if ($hash -ne $item.sha256.ToUpper()) {
+            throw "SHA-256 mismatch for $($item.file)"
+        }
     }
 
     $restic = Find-Restic
@@ -132,20 +153,42 @@ try {
     $credential = [pscredential]::new('restic', $securePassword)
     $env:RESTIC_PASSWORD = $credential.GetNetworkCredential().Password
 
-    Invoke-Native -Description 'Restic backup' -Command {
-        & $restic -r $repository backup $stagingDirectory `
-            --host $env:COMPUTERNAME --tag home-cluster-pvc
+    # One snapshot per app (tag = namespace/pvc) and one for etcd, so
+    # "restore latest --tag home-cluster-pvc,<ns>/<pvc>" is that app's newest copy.
+    foreach ($item in $items) {
+        $tag = if ($item.key -eq 'etcd') { 'home-cluster-etcd' } else { "home-cluster-pvc,$($item.key)" }
+        Invoke-Native -Description "Restic backup $($item.key)" -Command {
+            & $restic -r $repository backup (Join-Path $stagingDirectory $item.file) `
+                --host $env:COMPUTERNAME --tag $tag
+        }
+        $latest = & $restic -r $repository snapshots --json --latest 1 --host $env:COMPUTERNAME --tag $tag |
+            ConvertFrom-Json
+        if (-not $latest -or (ConvertFrom-ResticTime $latest[0].time) -lt $runStart) {
+            throw "Restic has no new snapshot for $($item.key)"
+        }
+    }
+    # Snapshots from before 2026-12-18 hold both apps under the single tag
+    # home-cluster-pvc. No new snapshot joins their retention group, so the
+    # policy below would keep them forever; drop them after 90 days instead.
+    # Parentheses: PowerShell 5.1 passes a JSON array on as ONE object.
+    $legacy = @((& $restic -r $repository snapshots --json --host $env:COMPUTERNAME --tag home-cluster-pvc |
+        ConvertFrom-Json) |
+        Where-Object { @($_.tags).Count -eq 1 -and (ConvertFrom-ResticTime $_.time) -lt (Get-Date).AddDays(-90) })
+    if ($legacy.Count -gt 0) {
+        Invoke-Native -Description 'Restic forget legacy snapshots' -Command {
+            & $restic -r $repository forget @($legacy | ForEach-Object short_id)
+        }
     }
     Invoke-Native -Description 'Restic retention/prune' -Command {
         & $restic -r $repository forget --prune --group-by host,tags,paths `
             --keep-daily 7 --keep-weekly 7 --keep-monthly 7 --keep-yearly 7
     }
-    Invoke-Native -Description 'Restic snapshot verification' -Command {
-        & $restic -r $repository snapshots --latest 1 `
-            --host $env:COMPUTERNAME --tag home-cluster-pvc
-    }
 
-    Write-Host "Backup completed successfully: $($archives.Count) PVC archives"
+    if ($exportExit -eq 3) {
+        $failed = @($summary.failed | ForEach-Object { "$($_.key): $($_.error)" }) + @($summary.unregistered | ForEach-Object { "$_ not registered" })
+        throw "Backup INCOMPLETE (saved: $(($items | ForEach-Object key) -join ', ')). Missing: $($failed -join '; ')"
+    }
+    Write-Host "Backup completed successfully: $(($items | ForEach-Object key) -join ', ')"
 }
 catch {
     Send-BackupAlert "Backup FAILED: $($_.Exception.Message) - log: $logFile"

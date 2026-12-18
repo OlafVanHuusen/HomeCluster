@@ -15,8 +15,8 @@ spec:
       useRebootSentinelHostPath: false
       rebootSentinelCommand: /usr/local/sbin/kured-guard
       period: 10m
-      startTime: "00:00"
-      endTime: "23:59"
+      startTime: "03:00"
+      endTime: "06:00"
       timeZone: Europe/Berlin
       lockReleaseDelay: 10m
       drainTimeout: 10m
