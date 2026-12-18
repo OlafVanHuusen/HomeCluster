@@ -1,6 +1,7 @@
 # Lenovo B50-70, Ubuntu Server 26.04
 # Reinstalled 2026-12-06 on a KingSpec 128 GB SATA SSD, now wired (enp8s0).
 static_ip: 192.168.178.211
+host_key_alias: neonode2
 # Interface k3s/flannel uses for node-to-node traffic (group_vars/k3s_server.yml).
 k3s_iface: enp8s0
 # The base role's netplan template is Wi-Fi only. neonode2's wired static IP

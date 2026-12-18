@@ -2,3 +2,8 @@
   ansible.builtin.apt:
     name: "{{ base_packages }}"
     state: present
+
+- name: Remove dependencies nothing needs anymore
+  ansible.builtin.apt:
+    autoremove: true
+    purge: true

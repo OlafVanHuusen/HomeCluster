@@ -3,9 +3,10 @@
 ansible_host: "{{ static_ip }}"
 ansible_user: "{{ admin_user }}"
 ansible_ssh_private_key_file: ~/.ssh/id_ed25519
-# HostKeyAlias = inventory name, so host keys stay valid if an IP changes
+# HostKeyAlias = inventory name (host_vars, not inventory_hostname: that stays
+# the original host under delegate_to), so host keys stay valid if an IP changes
 # (known_hosts entries are stored under the inventory names).
-ansible_ssh_common_args: "-o HostKeyAlias={{ inventory_hostname }} -o IdentitiesOnly=yes"
+ansible_ssh_common_args: "-o HostKeyAlias={{ host_key_alias }} -o IdentitiesOnly=yes"
 
 # --- Admin ---
 admin_user: neo

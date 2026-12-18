@@ -1,6 +1,7 @@
 # Fujitsu Futro S940n (J5005, 4 GB), Ubuntu Server 26.04
 # Wired at the LAN switch in the roof space
 static_ip: 192.168.178.213
+host_key_alias: neonode3
 # Interface k3s/flannel uses for node-to-node traffic (group_vars/k3s_server.yml).
 k3s_iface: eno1
 # The base role's netplan template is Wi-Fi only. neonode3's wired static IP

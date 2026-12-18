@@ -1,6 +1,7 @@
 # HP 255 G6, Ubuntu Server 26.04
 # k3s agent (no etcd) and wired.
 static_ip: 192.168.178.210
+host_key_alias: neonode1
 # Interface k3s/flannel uses for node-to-node traffic (group_vars/k3s_agent.yml).
 k3s_iface: enp2s0
 # The base role's netplan template is Wi-Fi only. neonode1's wired static IP

@@ -461,8 +461,8 @@ kubectl -n kube-system annotate ds kured weave.works/kured-node-lock-
 ```
 
 One host long-term: `kured_guard_hold: true` + reason in host_vars, run
-`kured.yml` (the Surface has one, see §9). A hand-made `/etc/kured-guard/hold`
-works too but the next `kured.yml` run removes it.
+`kured.yml` (none set today; the Surface's was lifted 2026-12-18). A hand-made
+`/etc/kured-guard/hold` works too but the next `kured.yml` run removes it.
 
 ### PC-based PVC backups (temporary phase 7a target)
 
@@ -680,9 +680,12 @@ Production Wgenial and RPS MySQL on the Surface are not in this backup.
    `k3s_apparmor_fix` was removed 2026-12-17; its profile file
    `/etc/apparmor.d/k3s-cri-containerd` was deleted on all nodes the same day
    (the loaded copy stays until each reboot, then containerd loads its own).
-   **Surface Docker is still exposed:** Docker 29.8.1 ships containerd 2.3.5,
-   the Surface runs kernel 7.0.0-31 with -44 pending → kured hold on the
-   Surface until Docker is checked/updated.
+   Docker containers use Docker's own `docker-default` profile, fixed in
+   Docker 29.10.1 (moby/profiles#58). Surface updated 2026-12-18 to Docker
+   29.10.2 / containerd.io 2.4.3, kured hold lifted, kured rebooted it into
+   7.0.0-44: all containers up, 0 AppArmor denials. Docker's repo is not in
+   unattended-upgrades → Docker updates stay manual (they restart every
+   container).
 3. **etcd on HDD + Wi-Fi** is practice only. Production target: wired + SSD.
 4. **PC PVC backups are operational but temporary.** Automated,
    application-consistent backups of both current PVCs started 2026-11-29;
