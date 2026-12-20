@@ -1,0 +1,101 @@
+# kube-vip: API virtual IP 192.168.178.220 (ARP, leader election), held by
+# neonode2 or neonode3. Needs kube-vip-rbac.yaml first.
+# Generated on a node, then edited (see comments):
+#   sudo k3s ctr run --rm --net-host ghcr.io/kube-vip/kube-vip:v1.3.2 gen \
+#     /kube-vip manifest daemonset --address 192.168.178.220 --inCluster \
+#     --taint --controlplane --arp --leaderElection
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  labels:
+    app.kubernetes.io/name: kube-vip-ds
+    app.kubernetes.io/version: v1.3.2
+  name: kube-vip-ds
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: kube-vip-ds
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: kube-vip-ds
+        app.kubernetes.io/version: v1.3.2
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - matchExpressions:
+              - key: node-role.kubernetes.io/control-plane
+                operator: Exists
+              # Wired voters only: the Surface's extender does MAC-NAT, ARP for the VIP wouldn't work through it.
+              - key: kubernetes.io/hostname
+                operator: In
+                values: [neonode2, neonode3]
+      containers:
+      - args:
+        - manager
+        env:
+        # Talk to this node's own API server, not the 10.43.0.1 Service: if the
+        # local API dies, lease renewal fails and the VIP moves elsewhere.
+        - name: KUBERNETES_SERVICE_HOST
+          value: 127.0.0.1
+        - name: KUBERNETES_SERVICE_PORT
+          value: "6443"
+        - name: vip_arp
+          value: "true"
+        - name: port
+          value: "6443"
+        - name: vip_nodename
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
+        # No vip_interface: kube-vip uses the default-route interface (eno1 / enp8s0).
+        - name: vip_subnet
+          value: "32"
+        - name: dns_mode
+          value: first
+        - name: dhcp_mode
+          value: ipv4
+        - name: cp_enable
+          value: "true"
+        - name: cp_namespace
+          value: kube-system
+        - name: vip_leaderelection
+          value: "true"
+        - name: vip_leasename
+          value: plndr-cp-lock
+        - name: vip_leaseduration
+          value: "15"
+        - name: vip_renewdeadline
+          value: "10"
+        - name: vip_retryperiod
+          value: "2"
+        - name: address
+          value: 192.168.178.220
+        - name: prometheus_server
+          value: :2112
+        image: ghcr.io/kube-vip/kube-vip:v1.3.2@sha256:50b25c001fe19628a932b42ec6f8ec31bb65a5e1811a723a57ceddbc5cd5aade
+        imagePullPolicy: IfNotPresent
+        name: kube-vip
+        resources:
+          requests:
+            cpu: 10m
+            memory: 32Mi
+        securityContext:
+          capabilities:
+            add:
+            - NET_ADMIN
+            - NET_RAW
+            drop:
+            - ALL
+      hostNetwork: true
+      priorityClassName: system-node-critical
+      serviceAccountName: kube-vip
+      tolerations:
+      - effect: NoSchedule
+        operator: Exists
+      - effect: NoExecute
+        operator: Exists
+  updateStrategy: {}
