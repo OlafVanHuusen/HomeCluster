@@ -101,7 +101,7 @@ One-time events, experiments and their numbers, oldest first. Current state:
   `k3s_cluster` / `k3s_agent`. neonode2 joined (first start hit the etcd
   learner race `member count is unequal`, systemd retry fixed it). neonode1
   drained, uninstalled, moved to Ethernet `enp2s0`, rejoined as agent. Full
-  cluster + repo audit (`docs/AUDIT-2026-12-16.md`, local only).
+  cluster + repo audit (local only; audit + housekeeping plan deleted 2026-12-20).
 
 ### Housekeeping 2026-12-16 → 12-20
 

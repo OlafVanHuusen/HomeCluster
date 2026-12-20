@@ -9,7 +9,6 @@ metadata:
     app: whoami
 spec:
   replicas: 3
-  # Which pods belong to this Deployment: those carrying this label.
   selector:
     matchLabels:
       app: whoami
