@@ -1,19 +1,4 @@
 # One file per topic; each can be read (and run via its tag) on its own.
-- name: Vault provides the Wi-Fi settings
-  ansible.builtin.assert:
-    that:
-      - vault_wifi_ssids is defined
-      - vault_wifi_ssids is sequence
-      - vault_wifi_ssids is not string
-      - vault_wifi_ssids is not mapping
-      - vault_wifi_ssids | length > 0
-      - vault_wifi_psk is defined
-      - vault_wifi_psk is string
-      - vault_wifi_psk | length > 0
-    fail_msg: "vault.yml needs vault_wifi_ssids and vault_wifi_psk (see README)"
-    quiet: true
-  tags: [always]
-
 - name: Packages
   ansible.builtin.import_tasks: packages.yml
   tags: [packages]
@@ -30,10 +15,6 @@
   ansible.builtin.import_tasks: lid.yml
   tags: [lid]
 
-- name: Wi-Fi powersave
-  ansible.builtin.import_tasks: powersave.yml
-  tags: [powersave]
-
 - name: Time
   ansible.builtin.import_tasks: time.yml
   tags: [time]
@@ -45,16 +26,3 @@
 - name: Log budget
   ansible.builtin.import_tasks: logs.yml
   tags: [logs]
-
-- name: Wi-Fi driver options
-  ansible.builtin.import_tasks: wifidriver.yml
-  tags: [wifidriver]
-
-- name: Wi-Fi watchdog
-  ansible.builtin.import_tasks: watchdog.yml
-  tags: [watchdog]
-
-# Last on purpose: its handlers reconnect over the (new) network.
-- name: Network
-  ansible.builtin.import_tasks: network.yml
-  tags: [network]

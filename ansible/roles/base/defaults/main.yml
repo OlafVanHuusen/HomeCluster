@@ -1,32 +1,14 @@
 # Defaults for the base role = the headless laptop setup.
-# Hosts that differ (e.g. the Surface) override these in host_vars.
+# Hosts that differ override these in host_vars.
 
-# Extra packages the tasks rely on (iw for powersave, chrony for time).
 base_packages:
-  - iw
   - chrony
-# SSH: key-only login. true = keep password login (Surface today).
+# SSH: key-only login. true = keep password login.
 base_ssh_password_auth: false
 base_lid_ignore: true
-base_wifi_powersave_off: true
 # Time sync daemon: chrony (Ubuntu Server 26.04 default) or timesyncd.
 # Only chrony gets the onoffline timer workaround.
 base_time_service: chrony
-# Wi-Fi watchdog (tasks/watchdog.yml): off by default, enabled per host.
-base_wifi_watchdog: false
-# Driver modules to reload, users first (e.g. [iwlmvm, iwlwifi]).
-base_wifi_watchdog_modules: []
-# Failed runs in a row (1 run/min) before reloading.
-base_wifi_watchdog_fails: 3
-# Minimum seconds between two reloads.
-base_wifi_watchdog_cooldown: 900
-# Wi-Fi driver module options, {module: "opt=val ..."} -> modprobe.d.
-# A change reloads these modules, so list the module that owns the options
-# and has no users (fine for rtl8723be; iwlwifi would need iwlmvm first).
-base_wifi_module_options: {}
-# Modules to reload when the options file changes. This separate list is
-# needed when the final option is removed and the options mapping is empty.
-base_wifi_module_reload_modules: []
 # Log budget (tasks/logs.yml). Journal: hard cap, free space to keep, size of
 # one journal file. Small-disk hosts lower base_journal_max_use in host_vars.
 base_journal_max_use: 1G
@@ -34,9 +16,3 @@ base_journal_keep_free: 3G
 base_journal_max_file_size: 64M
 base_battery_name: BAT1
 base_battery_charge_types: ""
-# Network: render /etc/netplan/02-wifi.yaml (Wi-Fi, static IP, both SSIDs).
-# false = leave the network config alone (Surface: NetworkManager).
-base_netplan_manage: true
-# If the node isn't reachable again after a change, the old file is
-# restored after this many seconds.
-base_netplan_rollback_seconds: 180

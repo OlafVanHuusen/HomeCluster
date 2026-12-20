@@ -4,12 +4,6 @@ static_ip: 192.168.178.211
 host_key_alias: neonode2
 # Interface k3s/flannel uses for node-to-node traffic (group_vars/k3s_server.yml).
 k3s_iface: enp8s0
-# The base role's netplan template is Wi-Fi only. neonode2's wired static IP
-# lives in /etc/netplan/00-installer-config.yaml (set by hand, like neonode3).
-base_netplan_manage: false
-# The rtl8723be card is still in the laptop but unused (Wi-Fi drops, see plan
-# §11). Kept so tasks that look at the Wi-Fi interface still find the name.
-wifi_iface: wlp9s0
-base_wifi_powersave_off: false    # Wi-Fi not used
+# Static IP: /etc/netplan/00-installer-config.yaml, set by hand.
 # ideapad_laptop: Long_Life caps the charge at ~60 % (battery health ~77 %).
 base_battery_charge_types: Long_Life

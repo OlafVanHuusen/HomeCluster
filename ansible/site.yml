@@ -10,7 +10,6 @@
           - "Hostname: {{ ansible_facts['hostname'] }} (inventory: {{ inventory_hostname }})"
           - "OS: {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}, Python {{ ansible_facts['python_version'] }}"
           - "Vendor/model: {{ ansible_facts['system_vendor'] }} {{ ansible_facts['product_name'] }}"
-          - "Wi-Fi iface: {{ ansible_facts['interfaces'] | select('match', '^wl') | first | default('none') }}"
           - "IP: {{ ansible_facts['default_ipv4']['address'] | default('none') }}"
           - "Timezone (abbreviation, e.g. UTC/CET): {{ ansible_facts['date_time']['tz'] }}, expected zone {{ timezone }}"
           - "In base group: {{ 'base' in group_names }}"

@@ -2,8 +2,9 @@
   community.general.timezone:
     name: "{{ timezone }}"
 
-# chrony only: after a Wi-Fi reconnect, chronyc onoffline runs before the
-# IPv6 route exists and the sources stay offline. A timer re-runs it.
+# chrony only: after a link drop (Wi-Fi or wired, retested 2026-12-20),
+# chronyc onoffline runs before the IPv6 route exists and the IPv6 sources
+# stay offline. A timer re-runs it.
 - name: Chrony onoffline workaround
   when: base_time_service == 'chrony'
   block:

@@ -10,8 +10,7 @@ server_config_yaml: |
   # Pin the node IP + pod network interface: the Surface also has Docker
   # bridges, so auto-detection could pick the wrong one.
   node-ip: {{ static_ip }}
-  # Wired nodes set k3s_iface in host_vars; the Surface uses its Wi-Fi.
-  flannel-iface: {{ k3s_iface if k3s_iface is defined else wifi_iface }}
+  flannel-iface: {{ k3s_iface }}
   # No bundled ingress/LB for now: CasaOS holds :80 on the Surface, and
   # public traffic goes through cloudflared pods anyway.
   disable:

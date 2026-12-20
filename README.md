@@ -15,8 +15,8 @@ ansible/
   site.yml                     # main playbook
   inventory/
     hosts.yml                  # groups: cluster (all nodes), base (managed by the base role)
-    group_vars/all/main.yml    # shared vars: LAN, SSIDs, connection settings
-    group_vars/all/vault.yml   # encrypted secrets (Wi-Fi password) – create with ansible-vault
+    group_vars/all/main.yml    # shared vars: connection settings, timezone
+    group_vars/all/vault.yml   # encrypted secrets (k3s token) – create with ansible-vault
     host_vars/<host>.yml       # per-host differences (static IP, ...)
 ```
 
@@ -59,8 +59,7 @@ so use **Ubuntu 26.04** in WSL (Python 3.14, same as the nodes).
    ```bash
    ansible-galaxy collection install -r requirements.yml
    ansible-vault create inventory/group_vars/all/vault.yml
-   # content:  vault_wifi_psk: "<Wi-Fi password>"
-   #           vault_wifi_ssids: ["<extender SSID>", "<router SSID>"]
+   # content:  vault_k3s_token: "<password part of /var/lib/rancher/k3s/server/token>"
    ```
 
 ## Usage (from `ansible/`)

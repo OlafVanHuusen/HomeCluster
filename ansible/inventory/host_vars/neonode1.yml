@@ -4,15 +4,4 @@ static_ip: 192.168.178.210
 host_key_alias: neonode1
 # Interface k3s/flannel uses for node-to-node traffic (group_vars/k3s_agent.yml).
 k3s_iface: enp2s0
-# The base role's netplan template is Wi-Fi only. neonode1's wired static IP
-# lives in /etc/netplan/00-installer-config.yaml (set by hand, like neonode2/3);
-# the old Wi-Fi netplan is in /root/02-wifi.yaml.pre-wired.
-base_netplan_manage: false
-# The Intel 3168 card is still in the laptop but unused. Kept so tasks that
-# look at the Wi-Fi interface still find the name.
-wifi_iface: wlp3s0
-base_wifi_powersave_off: false    # Wi-Fi not used
-# The Wi-Fi watchdog (firmware crash 2026-11-25) is off since the move to
-# Ethernet; base_wifi_watchdog: false doesn't remove it, so it was disabled by
-# hand: systemctl disable --now wifi-watchdog.timer
-base_wifi_watchdog: false
+# Static IP: /etc/netplan/00-installer-config.yaml, set by hand.

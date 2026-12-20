@@ -1,5 +1,5 @@
 [Unit]
-Description=Re-check chrony source reachability (recovers after Wi-Fi reconnects)
+Description=Re-check chrony source reachability (recovers after link drops)
 
 [Service]
 Type=oneshot

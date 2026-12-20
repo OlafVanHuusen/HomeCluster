@@ -59,16 +59,17 @@ operator's handbook: what exists, how to reach it, how to run it.
 | Ethernet | `enp2s0` (1 Gbit/s, **in use**) | `enp8s0` (**in use**) | none | `eno1` (RTL8111, 1 Gbit/s, **in use**) |
 | IP (static) | 192.168.178.210 | 192.168.178.211 | 192.168.178.212 | 192.168.178.213 |
 
-Wired nodes keep their static IP in `/etc/netplan/00-installer-config.yaml`
-(set by hand, `base_netplan_manage: false`); neonode1's old Wi-Fi netplan is
-in `/root/02-wifi.yaml.pre-wired`, its Wi-Fi watchdog timer is disabled.
+Wired nodes keep their static IP in `/etc/netplan/00-installer-config.yaml`,
+set by hand. Ansible doesn't manage the network (Wi-Fi code removed
+2026-12-20, restore from Git `4e7b2d3` if ever needed); a new Wi-Fi node gets
+its netplan by hand too.
 | Location | | | | at the LAN switch in the uninsulated roof space |
 
 - **Router:** FRITZ!Box 7430, `192.168.178.1` (gateway + DNS), DHCP pool
   `.20–.150`. Reserved: nodes `.210–.213`, VIPs `.220–.229` (kube-vip later).
 - **Extender:** TP-Link "HomeWiFi_EXT" (BSSID `xx:xx:xx:xx:xx:xx`) does
   MAC-NAT: the LAN sees its clients as `xx:xx:xx:xx:xx:xx` → DHCP
-  reservations don't work → static IPs on the machines. Every node knows both
+  reservations don't work → static IPs on the machines. The Surface knows both
   SSIDs ("HomeWiFi_EXT" first, "HomeWiFi" as fallback, same
   password; fallback tested: ~40 s gap, IP kept).
 - **Power meters:** Shelly Plug M Gen3 plugs (HTTP RPC, no auth:
@@ -80,7 +81,7 @@ in `/root/02-wifi.yaml.pre-wired`, its Wi-Fi watchdog timer is disabled.
   2026-12-02 also **memtest86+ 9.00** (`boot/memtest86plus-x64`, two extra
   GRUB menu entries; UEFI needs Secure Boot off; original menu in
   `boot/grub/grub.cfg.bak`).
-- Wi-Fi power saving is off on neonode1/2 and on (default) on the Surface.
+- Wi-Fi power saving is on (default) on the Surface, the only Wi-Fi node.
 - The laptop batteries act as a UPS. neonode2 is capped at ~60 %
   (`Long_Life`); neonode1 has no charge limit.
 - **Accepted single points of failure:** router, extender, home power,
@@ -134,7 +135,7 @@ in `/root/02-wifi.yaml.pre-wired`, its Wi-Fi watchdog timer is disabled.
 | Secret | Where |
 |---|---|
 | Ansible vault password | WSL `~/.ansible/vault-pass` (+ password manager) |
-| Wi-Fi PSK, k3s join token | `ansible/inventory/group_vars/all/vault.yml` (encrypted: `vault_wifi_psk`, `vault_k3s_token`) |
+| k3s join token | `ansible/inventory/group_vars/all/vault.yml` (encrypted: `vault_k3s_token`) |
 | `home-cluster` tunnel token | WSL `~/.secrets/cf-home-cluster-token` → k8s Secret `sites/cloudflared-token` (created by hand) |
 | Surface tunnel token | on the cloudflared command line on the Surface (visible in `ps`, to-do) |
 | GHCR pull login | claudedev's `~/.docker/config.json` on the Surface (30-day PAT; renewed 2026-11-18) → k8s Secret `sites/ghcr-pull` (created by hand; currently used by Wgenial) |
@@ -165,9 +166,9 @@ ansible/
   k3s.yml                 k3s cluster (prereq, servers, agents, add-ons)
   inventory/
     hosts.yml             groups: cluster, base (neonode1/2), k3s_server
-    group_vars/all/       LAN, SSIDs, connection; vault.yml (encrypted)
+    group_vars/all/       connection, timezone; vault.yml (encrypted)
     group_vars/k3s_server.yml   k3s version + config.yaml
-    host_vars/<host>.yml  static IP, Wi-Fi iface, per-host switches
+    host_vars/<host>.yml  static IP, k3s interface, per-host switches
   roles/base/             base OS setup (one tasks file per topic)
 k8s/
   hello/                  learning app (NOT APPLIED, deleted 2026-12-17)
@@ -202,21 +203,18 @@ Run everything from `ansible/` in WSL. Before a real run:
 
 ```bash
 ansible-playbook site.yml                          # everything
-ansible-playbook site.yml --limit neonode2 --tags wifidriver
+ansible-playbook site.yml --limit neonode2 --tags logs
 ```
 
 | Tag | What it manages |
 |---|---|
-| `packages` | iw, chrony |
+| `packages` | chrony; `apt autoremove` |
 | `sudo` | NOPASSWD sudo for `neo` |
 | `ssh` | key-only login (`sshd_config.d/10-no-password.conf`) |
 | `lid` | ignore lid close (logind drop-in) |
-| `powersave` | udev rule: Wi-Fi power saving off |
-| `time` | chrony, TZ UTC, `chrony-onoffline.timer` (chrony sources stuck offline after Wi-Fi reconnects) |
+| `time` | chrony, TZ UTC, `chrony-onoffline.timer` (IPv6 chrony sources stay offline after a link drop, wired too) |
 | `battery` | charge limit via tmpfiles.d (`base_battery_charge_types`) |
-| `wifidriver` | `/etc/modprobe.d/wifi-options.conf` from `base_wifi_module_options`; change → reload modules listed in `base_wifi_module_reload_modules`, netplan apply, restart k3s (~90 s pod-network gap) |
-| `watchdog` | `wifi-watchdog.timer` (neonode1): pings the gateway every minute, 3 fails → `rmmod`/`modprobe` driver, netplan apply, restart k3s; 15 min cooldown; `journalctl -u wifi-watchdog` |
-| `network` | netplan `/etc/netplan/02-wifi.yaml` (both SSIDs, static IP, `accept-ra: true`); runs last; auto-rollback after 180 s if the node doesn't come back. Can't change a node's IP (do IP moves by hand, plan §9). Rollback path not tested live yet. |
+| `logs` | journal only: rsyslog purged, journald limits (`base_journal_*`) |
 
 Bootstrap a fresh node still on DHCP: `-e ansible_host=<dhcp-ip> --limit <host>`.
 
@@ -625,15 +623,14 @@ Production Wgenial and RPS MySQL on the Surface are not in this backup.
   preflight at 03:40 local time passed every check on all three nodes with only
   `info` results and no `error` or warning section.
 
-- **After any Wi-Fi driver reload** (manual or watchdog):
+- **After any Wi-Fi driver reload** (Surface):
   `sudo systemctl restart k3s` on that node. Unloading the driver deletes the
   VXLAN device `flannel.1`; flannel recreates it without routes → the node is
   cut off from the pod network.
 - **Safe remote network change** (IP moves): schedule a rollback first
   (`systemd-run --on-active=180 --unit=netrollback ...`), apply via
   `systemd-run --on-active=2 ...`, SSH to the new IP, then
-  `systemctl stop netrollback.timer`. Netplan backups on the laptops:
-  `/root/02-wifi.yaml.*.bak`.
+  `systemctl stop netrollback.timer`.
 - **k3s upgrade:** bump `k3s_version`, run `k3s.yml`.
 - **Replace a dead etcd voter.** Trap: the first host in `k3s_server` gets
   `cluster-init`; if that host has an empty disk, `k3s.yml` starts a second,
