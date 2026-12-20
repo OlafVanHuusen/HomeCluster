@@ -12,10 +12,12 @@ agent_group: k3s_agent
 # Shared secret nodes use to join. Lives encrypted in group_vars/all/vault.yml.
 token: "{{ vault_k3s_token }}"
 
-# Address joining nodes and kubectl use for the API: the first server's IP
-# (neonode3 since 2026-12-16). Later replace with a kube-vip VIP (.220) so it
-# survives that node dying.
-api_endpoint: "{{ hostvars[groups['k3s_server'][0]]['static_ip'] }}"
+# kube-vip virtual IP (k8s/kube-system/kube-vip.yaml), held by neonode2 or neonode3.
+k3s_vip: 192.168.178.220
+# Address joining nodes, kubectl and the kured guard use for the API. The
+# collection also adds it to the API cert (tls-san). Fresh cluster: the VIP
+# only exists after kube-vip is applied, so join the other servers after that.
+api_endpoint: "{{ k3s_vip }}"
 # kubectl context name on the control node (WSL ~/.kube/config).
 cluster_context: home
 
