@@ -14,6 +14,8 @@ LogsDirectory=netcheck
 AmbientCapabilities=CAP_NET_RAW
 CapabilityBoundingSet=CAP_NET_RAW
 Environment=PYTHONUNBUFFERED=1
+# Prometheus metrics for later scraping: http://<node>:9469/metrics
+Environment=NETCHECK_METRICS_PORT=9469
 
 [Install]
 WantedBy=multi-user.target

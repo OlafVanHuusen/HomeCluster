@@ -16,8 +16,8 @@ server_config_yaml: |
   disable:
     - traefik
     - servicelb
-  # Sized when etcd ran over Wi-Fi + HDD (p99 fsync 78-91 ms); the Surface is
-  # still on Wi-Fi. Defaults (100 ms / 1000 ms) are too tight for that.
+  # Inherited from the Wi-Fi + HDD era (defaults 100/1000 ms were too tight);
+  # kept until measured, the Surface is still a Wi-Fi voter.
   # Rule: election >= 10x heartbeat.
   etcd-arg:
     - heartbeat-interval=500

@@ -9,3 +9,10 @@
     mode: "0644"
   when: base_battery_charge_types | length > 0
   notify: Apply battery charge limit
+
+# No handler: the sysfs value resets to the firmware default at the next boot.
+- name: Remove battery charge limit when switched off
+  ansible.builtin.file:
+    path: /etc/tmpfiles.d/battery-charge-limit.conf
+    state: absent
+  when: base_battery_charge_types | length == 0

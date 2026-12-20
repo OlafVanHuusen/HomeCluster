@@ -6,10 +6,13 @@
 #   Live view:  journalctl -u netcheck -f
 #   Summary:    netcheck report        (last 7 days; `netcheck report 30`)
 #   One probe:  netcheck once
+#   Metrics:    curl http://<node>:9469/metrics
 
-- name: Install mtr (route snapshot when the internet is down)
+- name: Install ping and mtr (route snapshot when the internet is down)
   ansible.builtin.apt:
-    name: mtr-tiny
+    name:
+      - iputils-ping
+      - mtr-tiny
     state: present
     cache_valid_time: 3600
 

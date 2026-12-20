@@ -16,11 +16,14 @@ and puts the round into one bucket (first match wins):
   ppp_down     DSL synced, no PPP session          -> Telekom login/BNG
   isp_down     PPP up, Telekom's first hop dead     -> Telekom access network
   upstream     first hop fine, internet unreachable -> Telekom backbone/peering
+  dns_down     internet pings fine, no DNS server answers
   router_dns   internet fine, router DNS fails      -> FRITZ!Box DNS
   ok
 
 Only changes are logged (one JSON line each) to /var/log/netcheck/events.jsonl
 and the journal. `netcheck report [days]` summarises them.
+With NETCHECK_METRICS_PORT set, the latest round is served as Prometheus
+metrics on http://<host>:<port>/metrics.
 
 Needs: python3 (stdlib only), ping, mtr (optional, for snapshots).
 FRITZ!Box: Heimnetz > Netzwerk > Netzwerkeinstellungen >
@@ -34,10 +37,12 @@ import socket
 import struct
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 GATEWAY = os.environ.get("NETCHECK_GATEWAY", "192.168.178.1")
 INTERNET = os.environ.get("NETCHECK_INTERNET", "1.1.1.1 8.8.8.8 9.9.9.9").split()
@@ -45,6 +50,7 @@ DNS_NAME = os.environ.get("NETCHECK_DNS_NAME", "www.google.com")
 INTERVAL = float(os.environ.get("NETCHECK_INTERVAL", "10"))
 LOG_DIR = os.environ.get("LOGS_DIRECTORY", "/var/log/netcheck")
 EVENTS = os.path.join(LOG_DIR, "events.jsonl")
+METRICS_PORT = int(os.environ.get("NETCHECK_METRICS_PORT", "0"))
 
 UPNP = f"http://{GATEWAY}:49000/igdupnp/control/"
 WANCOMMON = ("WANCommonIFC1", "urn:schemas-upnp-org:service:WANCommonInterfaceConfig:1")
@@ -56,6 +62,7 @@ CAUSE_TEXT = {
     "ppp_down": "Telekom: DSL synced but no PPP session",
     "isp_down": "Telekom: first hop after the router dead",
     "upstream": "Telekom/upstream: first hop ok, internet unreachable",
+    "dns_down": "DNS: neither the FRITZ!Box nor 1.1.1.1 answers (pings ok)",
     "router_dns": "router: FRITZ!Box DNS failing (internet ok)",
     "ok": "all good",
 }
@@ -158,24 +165,116 @@ def classify(r):
         if r["isp"] is None:
             return "isp_down"
         return "upstream"
-    if not r["dns_router"] and r["dns_direct"]:
+    if not r["dns_router"] and not r["dns_direct"]:
+        return "dns_down"
+    if not r["dns_router"]:
         return "router_dns"
     return "ok"
 
 
+_log_lock = threading.Lock()
+
+
 def log(event):
     line = json.dumps(event, ensure_ascii=False)
-    print(line, flush=True)
-    os.makedirs(LOG_DIR, exist_ok=True)
-    with open(EVENTS, "a") as fh:
-        fh.write(line + "\n")
+    with _log_lock:
+        print(line, flush=True)
+        os.makedirs(LOG_DIR, exist_ok=True)
+        with open(EVENTS, "a") as fh:
+            fh.write(line + "\n")
+
+
+def mtr_event(state, state_t):
+    log({"t": now().isoformat(timespec="seconds"), "event": "mtr",
+         "for_state": state, "state_t": state_t, "mtr": snapshot()})
+
+
+# --- Prometheus metrics (latest round, rendered once per round) ---
+
+_metrics = {"body": b""}
+
+
+def render_metrics(r, state, since, ts, counts, changes):
+    out = []
+
+    def metric(name, typ, help_text, samples):
+        out.append(f"# HELP netcheck_{name} {help_text}")
+        out.append(f"# TYPE netcheck_{name} {typ}")
+        for labels, value in samples:
+            lab = ",".join(f'{k}="{v}"' for k, v in labels.items())
+            out.append(f"netcheck_{name}{{{lab}}} {value}" if lab else f"netcheck_{name} {value}")
+
+    metric("state", "gauge", "1 for the current classification, 0 for the others.",
+           [({"state": s}, int(s == state)) for s in CAUSE_TEXT])
+    metric("state_since_timestamp_seconds", "gauge", "When the current state began.",
+           [({}, since.timestamp())])
+    metric("last_round_timestamp_seconds", "gauge", "When the last probe round finished.",
+           [({}, ts.timestamp())])
+    probes = [({"probe": "gw", "target": GATEWAY}, r["gw"] is not None),
+              ({"probe": "isp", "target": "ttl2"}, r["isp"] is not None),
+              ({"probe": "dns", "target": GATEWAY}, r["dns_router"]),
+              ({"probe": "dns", "target": INTERNET[0]}, r["dns_direct"]),
+              ({"probe": "fritz_upnp", "target": GATEWAY}, "error" not in r["fritz"])]
+    probes += [({"probe": "inet", "target": h}, v is not None) for h, v in r["inet"].items()]
+    metric("probe_success", "gauge", "1 if the probe answered in the last round.",
+           [(lab, int(ok)) for lab, ok in probes])
+    rtts = [({"target": GATEWAY}, r["gw"])] + [({"target": h}, v) for h, v in r["inet"].items()]
+    metric("ping_rtt_seconds", "gauge", "Ping round-trip time (only targets that answered).",
+           [(lab, v / 1000) for lab, v in rtts if v is not None])
+    f = r["fritz"]
+    if "error" not in f:
+        metric("fritz_dsl_up", "gauge", "1 if the FRITZ!Box reports DSL sync.",
+               [({}, int(f.get("dsl") == "Up"))])
+        metric("fritz_ppp_connected", "gauge", "1 if the PPP session is connected.",
+               [({}, int(f.get("ppp") == "Connected"))])
+        metric("fritz_ppp_uptime_seconds", "gauge", "PPP session uptime.", [({}, f["ppp_uptime"])])
+        metric("fritz_dsl_rate_kbps", "gauge", "DSL sync rate.",
+               [({"direction": "down"}, f["down_kbit"]), ({"direction": "up"}, f["up_kbit"])])
+    metric("events_total", "counter", "FRITZ!Box events seen since netcheck started.",
+           [({"event": k}, v) for k, v in counts.items()])
+    metric("state_changes_total", "counter", "Changes into each state since netcheck started.",
+           [({"state": s}, v) for s, v in changes.items()])
+    _metrics["body"] = ("\n".join(out) + "\n").encode()
+
+
+class _MetricsHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path != "/metrics":
+            self.send_error(404)
+            return
+        body = _metrics["body"]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+def serve_metrics():
+    if not METRICS_PORT:
+        return
+    try:
+        srv = ThreadingHTTPServer(("", METRICS_PORT), _MetricsHandler)
+    except OSError as e:  # keep logging outages even without metrics
+        log({"t": now().isoformat(timespec="seconds"), "event": "metrics_failed",
+             "port": METRICS_PORT, "error": str(e)})
+        return
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
 
 
 def run():
     pool = ThreadPoolExecutor(max_workers=8)
+    # Own worker: mtr takes up to 30 s and must not stall the probe rounds.
+    mtr_pool, mtr_fut = ThreadPoolExecutor(max_workers=1), None
     state, since, prev_fritz, prev_upnp_ok = None, now(), {}, True
+    counts = {"ppp_reconnect": 0, "dsl_rate_change": 0}
+    changes = {s: 0 for s in CAUSE_TEXT}
     log({"t": now().isoformat(timespec="seconds"), "event": "start",
          "gateway": GATEWAY, "internet": INTERNET, "interval_s": INTERVAL})
+    serve_metrics()
     while True:
         t0 = time.monotonic()
         fut = {
@@ -195,11 +294,13 @@ def run():
         f = r["fritz"]
         # Events the FRITZ!Box reports even if we missed the outage itself.
         if "ppp_uptime" in f and "ppp_uptime" in prev_fritz and f["ppp_uptime"] < prev_fritz["ppp_uptime"]:
+            counts["ppp_reconnect"] += 1
             log({"t": ts.isoformat(timespec="seconds"), "event": "ppp_reconnect",
                  "uptime_before": prev_fritz["ppp_uptime"], "uptime_now": f["ppp_uptime"],
                  "ppp_error": f.get("ppp_error")})
         if f.get("dsl") == "Up" and prev_fritz.get("dsl") == "Up" and \
                 (f["down_kbit"], f["up_kbit"]) != (prev_fritz["down_kbit"], prev_fritz["up_kbit"]):
+            counts["dsl_rate_change"] += 1
             log({"t": ts.isoformat(timespec="seconds"), "event": "dsl_rate_change",
                  "before": [prev_fritz["down_kbit"], prev_fritz["up_kbit"]],
                  "now": [f["down_kbit"], f["up_kbit"]]})
@@ -215,50 +316,100 @@ def run():
             prev_fritz = f
 
         if cause != state:
-            ev = {"t": ts.isoformat(timespec="seconds"), "event": "state", "state": cause,
-                  "text": CAUSE_TEXT[cause], "prev": state,
-                  "prev_duration_s": round((ts - since).total_seconds()), "probe": r}
-            if cause in ("isp_down", "upstream"):
-                ev["mtr"] = snapshot()
-            if state is not None or cause != "ok":
-                log(ev)
+            t_iso = ts.isoformat(timespec="seconds")
+            log({"t": t_iso, "event": "state", "state": cause,
+                 "text": CAUSE_TEXT[cause], "prev": state,
+                 "prev_duration_s": round((ts - since).total_seconds()), "probe": r})
+            if cause in ("isp_down", "upstream") and (mtr_fut is None or mtr_fut.done()):
+                mtr_fut = mtr_pool.submit(mtr_event, cause, t_iso)
+            if state is not None:
+                changes[cause] += 1
             state, since = cause, ts
 
+        render_metrics(r, state, since, ts, counts, changes)
         time.sleep(max(0.0, INTERVAL - (time.monotonic() - t0)))
 
 
-def report(days=7):
-    cutoff = now() - timedelta(days=days)
-    rows, other = [], []
+# --- Report ---
+
+def read_events():
     try:
-        lines = open(EVENTS).read().splitlines()
+        fh = open(EVENTS)
     except FileNotFoundError:
         sys.exit(f"no log yet at {EVENTS}")
-    for ln in lines:
-        e = json.loads(ln)
-        t = datetime.fromisoformat(e["t"])
-        if t < cutoff:
-            continue
-        if e["event"] == "state" and e["prev"] not in (None, "ok"):
-            rows.append((t - timedelta(seconds=e["prev_duration_s"]), e["prev"], e["prev_duration_s"]))
-        elif e["event"] not in ("state",):
-            other.append((t, e["event"], {k: v for k, v in e.items() if k not in ("t", "event")}))
+    events, bad = [], 0
+    with fh:
+        for ln in fh:
+            try:
+                e = json.loads(ln)
+                e["_t"] = datetime.fromisoformat(e["t"])
+            except (ValueError, KeyError, TypeError):  # e.g. a line cut off by a crash
+                bad += 1
+                continue
+            events.append(e)
+    return events, bad
+
+
+def outages(events, end):
+    """(start, end, cause, how) per non-ok state. how: closed / restart / ongoing.
+    restart = netcheck (or the node) restarted mid-outage, so the real end is unknown."""
+    out, cur = [], None
+    for e in events:
+        if e["event"] == "start":
+            if cur:
+                out.append((cur[0], e["_t"], cur[1], "restart"))
+            cur = None
+        elif e["event"] == "state":
+            if cur:
+                out.append((cur[0], e["_t"], cur[1], "closed"))
+            cur = (e["_t"], e["state"]) if e["state"] != "ok" else None
+    if cur:
+        out.append((cur[0], end, cur[1], "ongoing"))
+    return out
+
+
+def report(days=7):
+    end = now()
+    cutoff = end - timedelta(days=days)
+    events, bad = read_events()
     print(f"Outages in the last {days} day(s) (from {EVENTS}):\n")
     total = {}
-    for start, cause, dur in rows:
+    rows = [o for o in outages(events, end) if o[1] > cutoff]
+    for start, stop, cause, how in rows:
+        shown = max(start, cutoff)
+        dur = round((stop - shown).total_seconds())
         total.setdefault(cause, [0, 0])
         total[cause][0] += 1
         total[cause][1] += dur
-        print(f"  {start:%Y-%m-%d %H:%M:%S}  {dur:>6}s  {cause:<11} {CAUSE_TEXT[cause]}")
+        notes = []
+        if start < cutoff:
+            notes.append(f"began {start:%Y-%m-%d %H:%M:%S}")
+        if how == "ongoing":
+            notes.append("ONGOING")
+        elif how == "restart":
+            notes.append("end unknown: netcheck restarted")
+        note = f"  ({', '.join(notes)})" if notes else ""
+        bound = "<=" if how == "restart" else "  "
+        print(f"  {shown:%Y-%m-%d %H:%M:%S}  {bound}{dur:>6}s  {cause:<11} "
+              f"{CAUSE_TEXT.get(cause, cause)}{note}")
     if not rows:
         print("  none")
     print("\nBy cause:")
     for cause, (n, s) in sorted(total.items(), key=lambda x: -x[1][1]):
-        print(f"  {cause:<11} {n:>4}x  {s:>7}s total  {CAUSE_TEXT[cause]}")
+        print(f"  {cause:<11} {n:>4}x  {s:>7}s total  {CAUSE_TEXT.get(cause, cause)}")
+    other = [e for e in events if e["_t"] >= cutoff and e["event"] != "state"]
     if other:
         print("\nOther events:")
-        for t, ev, d in other:
-            print(f"  {t:%Y-%m-%d %H:%M:%S}  {ev:<22} {json.dumps(d, ensure_ascii=False)}")
+        for e in other:
+            if e["event"] == "mtr":
+                d = {"for_state": e.get("for_state")}
+            elif e["event"] == "start":
+                d = {}
+            else:
+                d = {k: v for k, v in e.items() if k not in ("t", "_t", "event")}
+            print(f"  {e['_t']:%Y-%m-%d %H:%M:%S}  {e['event']:<22} {json.dumps(d, ensure_ascii=False)}")
+    if bad:
+        print(f"\n(skipped {bad} unreadable line(s) in {EVENTS})")
 
 
 if __name__ == "__main__":

@@ -249,8 +249,12 @@ rates; needs "Statusinformationen über UPnP übertragen" on), TTL-2 ping to
 1.1.1.1 (= Telekom's BNG answers "TTL exceeded"; Telekom routers drop normal
 pings), pings to 1.1.1.1/8.8.8.8/9.9.9.9, DNS via router and direct. Each
 round → `lan` / `dsl_down` / `ppp_down` / `isp_down` / `upstream` /
-`router_dns` / `ok`. Logs only changes (+ PPP reconnects, DSL rate changes,
-mtr snapshot on Telekom-side outages) to `/var/log/netcheck/events.jsonl`.
+`dns_down` / `router_dns` / `ok`. Logs only changes (+ PPP reconnects, DSL
+rate changes, mtr snapshot on Telekom-side outages, run in the background) to
+`/var/log/netcheck/events.jsonl`. `report` shows ongoing outages, clips
+outages at the window edge, marks ones cut by a restart as "end unknown" and
+skips broken lines. Prometheus metrics (state, probe results, RTTs, FRITZ!Box
+DSL/PPP) on `http://neonode3:9469/metrics`, not scraped yet.
 Caveat: `lan` also covers the switch/cable between neonode3 and the router.
 
 ---
@@ -375,6 +379,7 @@ kubectl -n kube-system get pods -l k8s-app=kube-dns
 # Internet outages: router vs Telekom (neonode3)
 ssh neonode3 'sudo netcheck report'       # last 7 days; `report 30` for 30
 ssh neonode3 'netcheck once'              # one probe right now
+curl -s http://192.168.178.213:9469/metrics  # current state as metrics
 ssh neonode3 'journalctl -u netcheck -f'  # live
 ```
 

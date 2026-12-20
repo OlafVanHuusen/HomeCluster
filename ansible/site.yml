@@ -3,6 +3,7 @@
 - name: Inventory sanity check
   hosts: cluster
   gather_facts: true
+  tags: [always]
   tasks:
     - name: Show what Ansible knows about each node
       ansible.builtin.debug:
